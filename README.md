@@ -1,35 +1,104 @@
-# furet.sh
+<h1 align="center">furet.sh</h1>
 
-furet is a local-first deterministic code review CLI. Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds one optional decision-model call on top of those findings.
+<p align="center">
+  <a href="LICENSES/Apache-2.0.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge" height="28"></a>
+  <a href="https://api.reuse.software/info/github.com/clouatre-labs/furet.sh"><img alt="REUSE" src="https://img.shields.io/reuse/compliance/github.com/clouatre-labs/furet.sh?style=for-the-badge" height="28"></a>
+</p>
 
-## Layer 1 — decision model (optional)
+**Local-first deterministic code review, as a CLI.** Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds one optional decision-model call on top of those findings.
 
-`furet review` makes a single Clef 2 call to Cloudflare Workers AI when both `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, asking typed questions (risk area, needs-human, impact severity, blocker confirmation, plus one keep/drop/escalate question per Layer 0 finding) about the diff and Layer 0 findings. Missing keys, `--no-model`, or a failed/timed-out call (10 s, no retries) degrade to Layer 0 only — the report header states which layer saw what (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`). Verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3): a keep-probability below `[gate] drop_threshold` drops the finding, at/above `escalate_threshold` escalates it one severity step (capped at issue), in between keeps it unchanged. If the decision layer is skipped or fails, every finding is kept.
+Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/workers-ai/models/clef/) via Workers AI — the same judge that backs [decisions-judge-mcp](https://github.com/clouatre-labs/decisions-judge-mcp). The full design lives in [docs/SPEC.md](docs/SPEC.md).
+
+## Install
+
+Placeholder — publish to crates.io as `furet-cli` (crate name reserved) in a later milestone; a Homebrew formula in `clouatre-labs/homebrew-tap` follows the tagged release.
+
+## Quickstart
+
+Requires a Rust toolchain (stable). Build from source:
+
+```sh
+cargo build --release
+```
+
+Review the working tree against `main` (Layer 0 always; Layer 1 when keys are set):
+
+```sh
+furet review --base main
+```
+
+Scan a whole tree keylessly and emit SARIF:
+
+```sh
+furet scan . --sarif-out furet.sarif
+```
+
+List the registered rules and inspect the effective policy:
+
+```sh
+furet rules list
+furet policy validate
+```
+
+Exit codes: `0` = clean, `1` = findings at/above `--fail-on`, `2` = usage or environment error.
+
+## Example
+
+```sh
+$ furet review --base main
+Decision: risk_area=supply_chain (0.87) · impact_severity=moderate (0.61) · needs_human=0.04 → verdict: APPROVE
+
+warning  wf/todo-leftover  src/report.rs:41
+  TODO left in changed code
+  fix: resolve or track the TODO before merging
+
+2 finding(s): warning=1, suggestion=1
+```
+
+Layer 1 asks typed questions (risk area, needs-human, impact severity, blocker confirmation, plus one keep/drop/escalate question per Layer 0 finding) and returns probabilities; verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3). A keep-probability below `[gate] drop_threshold` drops the finding, at/above `escalate_threshold` escalates it one severity step (capped at issue), in between keeps it unchanged.
+
+## Configuration
+
+- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The report header states which layer saw what (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`); the token is never logged.
+- **`furet.toml`** (optional): policy table with precedence (CLI `--policy` > repo root > built-in defaults). See SPEC §8.3.
 
 ## Posting to a PR
 
-`furet review --post --pr <NUMBER>` posts the report as a PR comment via `gh pr comment` (requires the `gh` CLI authenticated on the repo). Posting is explicit opt-in — nothing posts on its own — and a posting failure is a warning, never an exit-code change. The comment is a markdown findings table plus the text report.
+```sh
+furet review --base main --post --pr 42
+```
+
+Posts the report as a PR comment via `gh pr comment` (requires the `gh` CLI authenticated on the repo). Posting is explicit opt-in — nothing posts on its own — and a posting failure is a warning, never an exit-code change.
 
 ## CI self-scan
 
 This repository's CI runs a `Furet Scan` job: it builds the release binary, runs `furet scan --fail-on issue` over the repo itself (fixtures excluded), and uploads the SARIF as a workflow artifact.
 
-## Install
+## Rules
 
-Placeholder — publish to crates.io as `furet-cli` in a later milestone.
+Eight rules across four families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
 
-## What this template provides
+- **`wf/`** — workflow leftovers
+- **`sec/`** — secret and token detection, output redacted
+- **`parse/`** — syntax and parse hazards
+- **`num/`** — numeric pitfalls
 
-Code repository template for software and tooling projects under `clouatre-labs`: golden CI and security workflows, REUSE compliance, Renovate, aptu automation, and AI agent scaffolding. Works out of the box for both public (`ubuntu-26.04-arm`) and private (`oci-arm`) repositories.
+```sh
+furet rules list    # registry with metadata
+cargo test          # fixture-gate harness validates every rule against its corpus
+```
 
-## Quickstart
+## Development
 
-1. Click **Use this template** > **Create a new repository**, then clone locally.
-2. **Private repos only**: add the repository to the `oci-arm-private` runner group (CI automatically selects `oci-arm` and never bills hosted minutes).
-3. Create the repo ruleset requiring `CI Result` (command in [docs/REPO-STANDARDS.md](docs/REPO-STANDARDS.md#branch-protection)).
-4. Replace `{{REPO_NAME}}` in this README, fill in `AGENTS.md`, and add language jobs to `.github/workflows/ci.yml` under `ci-result`'s `needs`.
-5. Start contributing (see [CONTRIBUTING.md](CONTRIBUTING.md)): Conventional Commits, GPG signature, DCO sign-off, and REUSE SPDX headers on new source files.
+```sh
+cargo build
+cargo test                                  # unit + fixture-gate tests
+cargo clippy --profile ci -- -D warnings    # lint gate, as in CI
+cargo fmt --check
+```
 
-## Repository Standards
+Agent guidance lives in [AGENTS.md](AGENTS.md); contribution flow (Conventional Commits, GPG signature, DCO sign-off, REUSE SPDX headers) in [CONTRIBUTING.md](CONTRIBUTING.md). Issue templates, PR template, labels, and squash-only merge settings are inherited from `clouatre-labs/.github`; see [docs/REPO-STANDARDS.md](docs/REPO-STANDARDS.md) for the artifact map, runner policy, and golden workflow pins.
 
-Issue templates, PR template, labels, and squash-only merge settings are inherited from `clouatre-labs/.github`. See [docs/REPO-STANDARDS.md](docs/REPO-STANDARDS.md) for the artifact map, runner policy, and golden workflow pins.
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
