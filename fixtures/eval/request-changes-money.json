@@ -1,0 +1,27 @@
+{
+  "name": "request-changes-money",
+  "wording_version": 1,
+  "findings": [
+    {
+      "rule_id": "pay/idempotency-key",
+      "severity": "warning",
+      "confidence": "high",
+      "file": "src/pay.rs",
+      "line": 42,
+      "message": "payment call missing an idempotency key"
+    }
+  ],
+  "answers": {
+    "risk_area": {"type": "choice", "choice": "money", "confidence": 0.9},
+    "needs_human": {"type": "noul", "noul": 0.1},
+    "impact_severity": {"type": "score", "score": "severe", "confidence": 0.9},
+    "blocker_confirm": {"type": "noul", "noul": 0.1},
+    "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
+  },
+  "expected": {
+    "verdict": "request_changes",
+    "post_gate": [
+      {"rule_id": "pay/idempotency-key", "severity": "warning"}
+    ]
+  }
+}

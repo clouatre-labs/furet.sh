@@ -161,6 +161,8 @@ auth  = { verdict = "request_changes", min_severity = "warning" }
 
 The policy table is the only behavior-tuning surface: data, not prompt text, diffed in PRs like code, exercised by the eval suite. No prompt overrides, no model tier settings.
 
+Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/`, replay them through `decision::parse_answers` and the verdict gate in `tests/eval_replay.rs` (pinned to `Policy::default()`, never `policy::load`), and tune `[gate]` thresholds from the results. Each envelope is stamped with the question wording it was recorded against (`decision::WORDING_VERSION`, mirrored as `context.wording_version` in the state and as `wording_version` on both decision-layer JSONL lines in the nightly eval); a replay against a different wording fails with a re-record instruction, so threshold changes never silently reuse answers to reworded questions.
+
 ### 8.4 Degradation
 
 - No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`. Supported mode, not an error.
@@ -254,7 +256,7 @@ Zero configuration for the default experience. The only optional config file is 
 
 | Risk | Mitigation |
 |---|---|
-| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code |
+| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → replay (`tests/eval_replay.rs`, pinned `Policy::default()`, stale-wording guard) → tune `[gate]` thresholds in `furet.toml`. Nightly metrics JSONL groups decision lines by `wording_version` |
 | Rules produce noise | Anti-fixture per rule; `--fail-on` defaults to `issue`; severity is policy, reversible without a release |
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
 | furet name collisions | Resolved: crate `furet-cli` (reserved), Homebrew formula name free, binary `furet` |
