@@ -58,3 +58,122 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+
+  update-homebrew:
+    name: Update Homebrew Formula
+    needs: [release]
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    permissions: {}
+    steps:
+      - name: Mint homebrew-tap app token
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.ORG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_APP_PRIVATE_KEY }}
+          owner: clouatre-labs
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout homebrew-tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: clouatre-labs/homebrew-tap
+          token: ${{ steps.tap-token.outputs.token }}
+          path: homebrew-tap
+          persist-credentials: false
+
+      - name: Update formula URL and SHA256
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          URL="https://github.com/clouatre-labs/furet.sh/archive/refs/tags/${TAG}.tar.gz"
+          curl -fsSL "$URL" -o "/tmp/furet-${TAG}.tar.gz"
+          SHA256="$(sha256sum "/tmp/furet-${TAG}.tar.gz" | cut -d' ' -f1)"
+          rm -f "/tmp/furet-${TAG}.tar.gz"
+
+          FORMULA="homebrew-tap/Formula/furet.rb"
+          sed -i \
+            -e "s|url \"https://github\.com/clouatre-labs/furet\.sh/archive/refs/tags/v[^\"]*\.tar\.gz\"|url \"${URL}\"|" \
+            -e "s|sha256 \"[a-f0-9]\{64\}\"|sha256 \"${SHA256}\"|" \
+            "$FORMULA"
+          git -C homebrew-tap diff --exit-code Formula/furet.rb >/dev/null && {
+            echo "ERROR: Formula/furet.rb was not updated" >&2
+            exit 1
+          } || true
+
+      - name: Commit formula update via GraphQL
+        env:
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd homebrew-tap
+          BRANCH_NAME="update-furet-${TAG}"
+          REPO="clouatre-labs/homebrew-tap"
+
+          if git ls-remote --exit-code origin "$BRANCH_NAME" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/${REPO}/git/refs/heads/${BRANCH_NAME}"
+          fi
+
+          MAIN_SHA="$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')"
+          gh api "repos/${REPO}/git/refs" \
+            -f ref="refs/heads/${BRANCH_NAME}" \
+            -f sha="${MAIN_SHA}" >/dev/null
+
+          B64_CONTENT="$(base64 -w0 Formula/furet.rb)"
+          jq -n \
+            --arg branch "${BRANCH_NAME}" \
+            --arg expectedHeadOid "${MAIN_SHA}" \
+            --arg headline "chore(furet): update formula to ${TAG}" \
+            --arg path "Formula/furet.rb" \
+            --arg b64 "${B64_CONTENT}" \
+            '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {
+                input: {
+                  branch: { repositoryNameWithOwner: "clouatre-labs/homebrew-tap", branchName: $branch },
+                  expectedHeadOid: $expectedHeadOid,
+                  message: { headline: $headline },
+                  fileChanges: {
+                    additions: [ { path: $path, contents: $b64 } ]
+                  }
+                }
+              }
+            }' | gh api graphql --input -
+
+      - name: Create pull request and merge when green
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd homebrew-tap
+          BRANCH_NAME="update-furet-${TAG}"
+
+          gh pr create \
+            --title "chore(furet): update formula to ${TAG}" \
+            --body "Automated formula update for furet.sh ${TAG}." \
+            --head "$BRANCH_NAME" \
+            --base main
+
+          MERGED=""
+          for _ in $(seq 1 15); do
+            sleep 60
+            STATE="$(gh pr view "$BRANCH_NAME" --json state --jq .state)"
+            if [ "$STATE" = "MERGED" ]; then
+              MERGED=1
+              break
+            fi
+            STATUS="$(gh pr view "$BRANCH_NAME" --json mergeStateStatus --jq .mergeStateStatus)"
+            if [ "$STATUS" = "CLEAN" ]; then
+              gh pr merge "$BRANCH_NAME" --squash --delete-branch && MERGED=1 && break
+            fi
+          done
+          if [ -z "$MERGED" ]; then
+            echo "PR not merged within timeout (mergeStateStatus: $(gh pr view "$BRANCH_NAME" --json mergeStateStatus --jq .mergeStateStatus))" >&2
+            exit 1
+          fi

@@ -19,7 +19,7 @@ From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust too
 cargo install furet-cli
 ```
 
-Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow publishes to crates.io via trusted publishing and creates the GitHub Release. (Homebrew formula is tracked in [docs/SPEC.md](docs/SPEC.md#14-milestones).)
+Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow publishes to crates.io via trusted publishing, creates the GitHub Release, and updates the Homebrew formula (`brew install clouatre-labs/tap/furet`).
 
 ## Quickstart
 
