@@ -33,10 +33,10 @@ jobs:
       - name: Build furet
         run: cargo build --release
 
-      # Threshold check (recall floor): the fixture-gate harness asserts
-      # every rule's positive/negative/near-miss corpus exactly.
-      - name: Threshold check (fixture gate)
-        run: cargo test --test fixtures
+      # Threshold check (recall floor): run the full test suite (fixture-gate
+      # corpus, eval_replay wording gate, CLI, and unit tests).
+      - name: Test suite (fixtures, eval replay, CLI, unit)
+        run: cargo test
 
       # Metrics JSONL: one line per rule with its finding count over the
       # fixture corpus, plus a decision-layer line when credentials exist.
