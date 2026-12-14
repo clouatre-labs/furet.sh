@@ -3,3 +3,4 @@
 
 uint256 public totalSupply = 100000000000000000;
 uint8 public decimals = 18;
+uint256 public beyondI64 = 99999999999999999999999999999999999;
