@@ -7,6 +7,15 @@ use crate::findings::{Finding, Severity};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+/// Output format for CLI reports (`review` and `scan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFormat {
+    #[default]
+    Text,
+    Json,
+    Sarif,
+}
+
 /// Top-level report envelope tagged with its schema version.
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -15,6 +24,8 @@ pub struct Report {
     pub layer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk_area: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_human: Option<f64>,
     pub findings: Vec<Finding>,
@@ -39,6 +50,7 @@ impl Report {
             schema: "furet.report/v1",
             layer: None,
             verdict: None,
+            risk_area: None,
             needs_human: None,
             summary: Summary {
                 total: findings.len(),
@@ -48,15 +60,17 @@ impl Report {
         }
     }
 
-    /// Attach review-gate metadata (`layer`, `verdict`, and optional `needs_human` score).
+    /// Attach review-gate metadata (`layer`, `verdict`, `risk_area`, and optional `needs_human` score).
     pub fn with_gate_metadata(
         mut self,
         layer: &str,
         verdict: &str,
+        risk_area: &str,
         needs_human: Option<f64>,
     ) -> Self {
         self.layer = Some(layer.to_string());
         self.verdict = Some(verdict.to_string());
+        self.risk_area = Some(risk_area.to_string());
         self.needs_human = needs_human;
         self
     }
@@ -153,16 +167,22 @@ mod tests {
         assert_eq!(json["schema"], "furet.report/v1");
         assert!(json.get("layer").is_none());
         assert!(json.get("verdict").is_none());
+        assert!(json.get("risk_area").is_none());
         assert!(json.get("needs_human").is_none());
     }
 
     #[test]
     fn report_with_gate_metadata_serializes_fields_in_json() {
-        let report =
-            Report::new(Vec::new()).with_gate_metadata("decision", "request_changes", Some(0.42));
+        let report = Report::new(Vec::new()).with_gate_metadata(
+            "decision",
+            "request_changes",
+            "money",
+            Some(0.42),
+        );
         let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
         assert_eq!(json["layer"], "decision");
         assert_eq!(json["verdict"], "request_changes");
+        assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
     }
 }

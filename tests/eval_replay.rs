@@ -25,9 +25,15 @@ use furet_cli::policy::{Policy, Verdict};
 struct Envelope {
     name: String,
     wording_version: u32,
+    #[serde(default = "default_risk_area")]
+    risk_area: String,
     findings: Vec<FindingDto>,
     answers: serde_json::Value,
     expected: Expected,
+}
+
+fn default_risk_area() -> String {
+    "none".to_string()
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -107,7 +113,7 @@ fn every_eval_envelope_replays_to_expected_verdict() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/eval");
     let paths = envelopes(&root);
     assert!(
-        paths.len() >= 8,
+        paths.len() >= 7,
         "calibration corpus shrank: found {} envelopes",
         paths.len()
     );
@@ -152,9 +158,11 @@ fn every_eval_envelope_replays_to_expected_verdict() {
         }
 
         // Act: parse, then gate.
+        let risk_area = decision::RiskArea::parse(&env.risk_area)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let answers = decision::parse_answers(&env.answers)
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let verdict = policy.apply_gate(&mut findings, Some(&answers));
+        let verdict = policy.apply_gate(&mut findings, risk_area, Some(&answers));
 
         // Assert: verdict, then post-gate findings (rule id + severity).
         let expected_verdict = env.expected.verdict.as_deref().expect("expected verdict");

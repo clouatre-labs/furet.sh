@@ -33,7 +33,7 @@ const MAX_BYTES_TOTAL: usize = 32 * 1024;
 /// Version stamp for the question wording (SPEC §8.2). Bumped whenever the
 /// instruction text in `build_questions` changes; eval envelopes recorded
 /// against a wording version are replayed only against the same version.
-pub const WORDING_VERSION: u32 = 1;
+pub const WORDING_VERSION: u32 = 2;
 
 /// Cloudflare credentials for the decision layer.
 pub struct Credentials {
@@ -93,7 +93,7 @@ impl DecisionLayer {
     }
 }
 
-/// Risk areas asked of the model (SPEC §8.2).
+/// Risk areas classified deterministically from changed paths and added lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RiskArea {
     None,
@@ -116,7 +116,7 @@ impl RiskArea {
         }
     }
 
-    fn parse(s: &str) -> anyhow::Result<Self> {
+    pub fn parse(s: &str) -> anyhow::Result<Self> {
         match s {
             "none" => Ok(RiskArea::None),
             "money" => Ok(RiskArea::Money),
@@ -129,35 +129,70 @@ impl RiskArea {
     }
 }
 
-/// Scored impact severity levels (SPEC §8.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImpactSeverity {
-    Routine,
-    Degraded,
-    Severe,
-}
+/// Deterministically classify the diff's risk area from file paths and added lines.
+///
+/// Priority order: `Money` > `Auth` > `Ci` > `Data` > `None`.
+pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
+    const MONEY_TERMS: &[&str] = &[
+        "pay", "payout", "charge", "refund", "wei", "billing", "invoice", "stripe", "ledger",
+    ];
+    const AUTH_TERMS: &[&str] = &[
+        "auth",
+        "oauth",
+        "jwt",
+        "rbac",
+        "acl",
+        "credential",
+        "session",
+    ];
+    const DATA_TERMS: &[&str] = &["migration", "schema", ".sql", "database"];
 
-impl ImpactSeverity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ImpactSeverity::Routine => "routine",
-            ImpactSeverity::Degraded => "degraded",
-            ImpactSeverity::Severe => "severe",
+    let contains_any =
+        |haystack: &str, terms: &[&str]| -> bool { terms.iter().any(|t| haystack.contains(t)) };
+
+    let mut has_auth = false;
+    let mut has_ci = false;
+    let mut has_data = false;
+
+    for f in files {
+        let path = f.path.to_ascii_lowercase();
+        if contains_any(&path, MONEY_TERMS)
+            || f.hunks
+                .iter()
+                .flat_map(|h| h.added_lines.iter())
+                .any(|line| contains_any(&line.to_ascii_lowercase(), MONEY_TERMS))
+        {
+            return RiskArea::Money;
+        }
+        if !has_auth
+            && (contains_any(&path, AUTH_TERMS)
+                || f.hunks
+                    .iter()
+                    .flat_map(|h| h.added_lines.iter())
+                    .any(|line| contains_any(&line.to_ascii_lowercase(), AUTH_TERMS)))
+        {
+            has_auth = true;
+        }
+        if !has_ci && path.starts_with(".github/workflows/") {
+            has_ci = true;
+        }
+        if !has_data && contains_any(&path, DATA_TERMS) {
+            has_data = true;
         }
     }
 
-    fn parse(s: &str) -> anyhow::Result<Self> {
-        match s {
-            "routine" => Ok(ImpactSeverity::Routine),
-            "degraded" => Ok(ImpactSeverity::Degraded),
-            "severe" => Ok(ImpactSeverity::Severe),
-            other => Err(anyhow::anyhow!("unknown impact_severity level: {other:?}")),
-        }
+    if has_auth {
+        RiskArea::Auth
+    } else if has_ci {
+        RiskArea::Ci
+    } else if has_data {
+        RiskArea::Data
+    } else {
+        RiskArea::None
     }
 }
 
-/// Parsed keep/drop/escalate choice from a per-finding answer. The gate
-/// routes on this directly; probabilities only supplement it.
+/// Parsed keep/drop/escalate choice from a per-finding answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Keep,
@@ -181,26 +216,12 @@ impl Choice {
 pub struct FindingDecision {
     /// The model's explicit selection; the authoritative gate signal.
     pub choice: Choice,
-    /// `probabilities.keep` when the envelope provides it; otherwise a
-    /// confidence-derived value for `keep` (1.0 when absent) and 1.0 for
-    /// `drop`/`escalate` (the choice routes those, not a complement).
-    pub keep: f64,
 }
 
-/// Typed answers parsed from the `result.answers` envelope, each with its
-/// probability.
+/// Typed answers parsed from the `result.answers` envelope.
 #[derive(Debug, Clone)]
 pub struct DecisionAnswers {
-    pub risk_area: (RiskArea, f64),
     pub needs_human: f64,
-    pub impact_severity: (ImpactSeverity, f64),
-    pub blocker_confirm: f64,
-    /// Informational noul probabilities for the report (SPEC §8.2);
-    /// missing answers default to 0.0 and never affect gate verdicts.
-    pub money_paths: f64,
-    pub idempotency_risk: f64,
-    pub missing_dependency: f64,
-    pub schedule_conflict: f64,
     /// One decision per Layer 0 finding, in finding order (gate
     /// keep/drop/escalate routing on the model's explicit choice). Empty when the run
     /// had no findings or the envelope omitted the per-finding answers
@@ -262,6 +283,7 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
         .iter()
         .map(|f| serde_json::to_value(f).unwrap_or_else(|_| json!({"rule_id": f.rule_id})))
         .collect();
+    let risk_area = classify_risk_area(files);
     json!({
         "diff": {
             "files": file_summaries,
@@ -270,73 +292,28 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
         "findings": findings_json,
         "context": {
             "file_count": files.len(),
+            "risk_area": risk_area.as_str(),
             "wording_version": WORDING_VERSION,
         },
     })
 }
 
-/// Build the core questions per SPEC §8.2. `blocker_confirm` references the
-/// Layer 0 findings by id so the model judges actual findings.
+/// Build the decision questions per SPEC §8.2: `needs_human` plus one
+/// keep/drop/escalate choice question per Layer 0 finding.
 ///
 /// The questions object contains ONLY question specs: the Clef API rejects
 /// any extra key with HTTP 422. The wording stamp therefore lives in the
 /// state (`context.wording_version`), set by `build_state`.
 pub fn build_questions(findings: &[Finding]) -> Value {
-    let findings_list = if findings.is_empty() {
-        "none".to_string()
-    } else {
-        findings
-            .iter()
-            .map(|f| format!("{} at {}:{} ({})", f.rule_id, f.file, f.line, f.severity))
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
     let mut questions = json!({
-        "risk_area": {
-            "type": "choice",
-            "instructions": "Which risk area best describes this diff?",
-            "criteria": {
-                "none": null, "money": null, "auth": null,
-                "ci": null, "data": null, "other": null,
-            },
-        },
         "needs_human": {
             "type": "noul",
             "instructions": "Should a human reviewer approve this diff before it merges?",
         },
-        "impact_severity": {
-            "type": "score",
-            "instructions": "How severe is the impact if this diff is flawed?",
-            "criteria": ["routine", "degraded", "severe"],
-        },
-        "blocker_confirm": {
-            "type": "noul",
-            "instructions": format!(
-                "Is any of these Layer 0 findings a merge blocker? Findings: {findings_list}"
-            ),
-        },
-        "money_paths": {
-            "type": "noul",
-            "instructions":
-                "Does this diff add or modify a path that moves, holds, or values money or tokens?",
-        },
-        "idempotency_risk": {
-            "type": "noul",
-            "instructions": "Can re-running this change duplicate a payment, transfer, or side effect?",
-        },
-        "missing_dependency": {
-            "type": "noul",
-            "instructions": "Does this diff call a function, service, or package that is not defined, imported, or declared anywhere in the diff?",
-        },
-        "schedule_conflict": {
-            "type": "noul",
-            "instructions": "Does the cron schedule combine day-of-month and day-of-week fields such that the job fires more often than intended?",
-        },
     });
-    // M3: one keep/drop/escalate choice question per Layer 0 finding,
+    // One keep/drop/escalate choice question per Layer 0 finding,
     // instructions quoting the finding so the model judges the actual
-    // text. The policy table ([gate] drop/escalate_threshold) decides
-    // the outcome; answers are keyed `finding_<i>` in finding order.
+    // text. Answers are keyed `finding_<i>` in finding order.
     for (i, f) in findings.iter().enumerate() {
         questions[format!("finding_{i}")] = json!({
             "type": "choice",
@@ -352,108 +329,16 @@ pub fn build_questions(findings: &[Finding]) -> Value {
     questions
 }
 
-/// Best-effort probability for a choice/score answer: `confidence`, then the
-/// selected entry of `probabilities`, then 1.0.
-fn answer_probability(answer: &Value, selected: &str) -> Option<f64> {
-    if let Some(c) = answer.get("confidence").and_then(Value::as_f64) {
-        return Some(c);
-    }
-    if let Some(p) = answer
-        .get("probabilities")
-        .and_then(|p| p.get(selected))
-        .and_then(Value::as_f64)
-    {
-        return Some(p);
-    }
-    None
-}
-
-/// Keep-probability for a per-finding choice answer: the `keep` entry of
-/// `probabilities` when present; otherwise the `confidence` for a `keep`
-/// selection (1.0 when absent). For `drop`/`escalate` no keep value is
-/// derived from confidence — the choice itself routes the gate, so
-/// inverting the confidence (the old behavior) is neither needed nor used.
-fn keep_probability(answer: &Value, choice: Choice) -> f64 {
-    if let Some(p) = answer
-        .get("probabilities")
-        .and_then(|p| p.get("keep"))
-        .and_then(Value::as_f64)
-    {
-        return p;
-    }
-    match choice {
-        Choice::Keep => answer
-            .get("confidence")
-            .and_then(Value::as_f64)
-            .unwrap_or(1.0),
-        Choice::Drop | Choice::Escalate => 1.0,
-    }
-}
-
-/// Informational noul probability; missing answers default to 0.0 (these
-/// four §8.2 questions inform the report and never gate the verdict).
-fn informational_noul(answers: &Value, key: &str) -> f64 {
-    answers
-        .get(key)
-        .and_then(|a| a.get("noul"))
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0)
-}
-
 /// Parse the `result.answers` object into typed answers. Errors on missing
-/// or malformed core answers; probabilities fall back to 1.0 when the
-/// envelope omits confidence (the selection itself is authoritative).
-/// Per-finding answers (`finding_<i>`) are collected in order; a missing
-/// or malformed one degrades the whole call so the gate keeps every
-/// finding (SPEC §8.4 semantics).
+/// or malformed core answers. Per-finding answers (`finding_<i>`) are
+/// collected in order; a missing or malformed one degrades the whole call
+/// so the gate keeps every finding (SPEC §8.4 semantics).
 pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
-    let risk_answer = answers
-        .get("risk_area")
-        .ok_or_else(|| anyhow::anyhow!("missing risk_area answer"))?;
-    let risk_choice = risk_answer
-        .get("choice")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("risk_area answer missing choice"))?;
-    let risk_area = (
-        RiskArea::parse(risk_choice)?,
-        answer_probability(risk_answer, risk_choice).unwrap_or(1.0),
-    );
-
     let needs_human = answers
         .get("needs_human")
         .and_then(|a| a.get("noul"))
         .and_then(Value::as_f64)
         .ok_or_else(|| anyhow::anyhow!("needs_human answer missing noul probability"))?;
-
-    let severity_answer = answers
-        .get("impact_severity")
-        .ok_or_else(|| anyhow::anyhow!("missing impact_severity answer"))?;
-    let severity_level = match severity_answer.get("score") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) => {
-            let idx = v
-                .as_f64()
-                .ok_or_else(|| anyhow::anyhow!("impact_severity answer missing score level"))?;
-            const CRITERIA: [ImpactSeverity; 3] = [
-                ImpactSeverity::Routine,
-                ImpactSeverity::Degraded,
-                ImpactSeverity::Severe,
-            ];
-            let idx = (idx.round() as usize).min(2);
-            CRITERIA[idx].as_str().to_string()
-        }
-        None => anyhow::bail!("impact_severity answer missing score level"),
-    };
-    let impact_severity = (
-        ImpactSeverity::parse(&severity_level)?,
-        answer_probability(severity_answer, &severity_level).unwrap_or(1.0),
-    );
-
-    let blocker_confirm = answers
-        .get("blocker_confirm")
-        .and_then(|a| a.get("noul"))
-        .and_then(Value::as_f64)
-        .ok_or_else(|| anyhow::anyhow!("blocker_confirm answer missing noul probability"))?;
 
     let mut finding_decisions = Vec::new();
     for idx in 0.. {
@@ -465,21 +350,11 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("finding_{idx} answer missing choice"))?;
         let choice = Choice::parse(choice_str)?;
-        finding_decisions.push(FindingDecision {
-            choice,
-            keep: keep_probability(a, choice),
-        });
+        finding_decisions.push(FindingDecision { choice });
     }
 
     Ok(DecisionAnswers {
-        risk_area,
         needs_human,
-        impact_severity,
-        blocker_confirm,
-        money_paths: informational_noul(answers, "money_paths"),
-        idempotency_risk: informational_noul(answers, "idempotency_risk"),
-        missing_dependency: informational_noul(answers, "missing_dependency"),
-        schedule_conflict: informational_noul(answers, "schedule_conflict"),
         finding_decisions,
     })
 }
@@ -542,82 +417,100 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_full_canned_envelope() {
+    fn parses_canned_envelope() {
         let answers: Value = serde_json::from_str(
             r#"{
-                "risk_area": {"type": "choice", "choice": "money", "confidence": 0.94,
-                              "probabilities": {"money": 0.94, "none": 0.04, "auth": 0.01,
-                                                "ci": 0.005, "data": 0.005, "other": 0.0}},
-                "needs_human": {"type": "noul", "noul": 0.88},
-                "impact_severity": {"type": "score", "score": "severe", "confidence": 0.81},
-                "blocker_confirm": {"type": "noul", "noul": 0.12}
+                "needs_human": {"type": "noul", "noul": 0.88}
             }"#,
         )
         .unwrap();
         let parsed = parse_answers(&answers).unwrap();
-        assert_eq!(parsed.risk_area, (RiskArea::Money, 0.94));
         assert!((parsed.needs_human - 0.88).abs() < f64::EPSILON);
-        assert_eq!(parsed.impact_severity, (ImpactSeverity::Severe, 0.81));
-        assert!((parsed.blocker_confirm - 0.12).abs() < f64::EPSILON);
+        assert!(parsed.finding_decisions.is_empty());
     }
 
     #[test]
-    fn falls_back_to_probabilities_when_confidence_missing() {
-        let answers: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "auth",
-                              "probabilities": {"auth": 0.7, "none": 0.3}},
-                "needs_human": {"type": "noul", "noul": 0.1},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&answers).unwrap();
-        assert_eq!(parsed.risk_area, (RiskArea::Auth, 0.7));
-        assert_eq!(parsed.impact_severity, (ImpactSeverity::Routine, 1.0));
+    fn errors_on_missing_or_malformed_needs_human() {
+        let empty = json!({});
+        assert!(parse_answers(&empty).is_err());
+        let bad = json!({"needs_human": {"type": "noul", "noul": "high"}});
+        assert!(parse_answers(&bad).is_err());
     }
 
     #[test]
-    fn parses_numeric_score_envelope() {
-        let answers: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "money", "confidence": 0.94},
-                "needs_human": {"type": "noul", "noul": 0.88},
-                "impact_severity": {"type": "score", "score": 2.906, "legend": {},
-                                    "probabilities": {"0": 0.0107, "1": 0.019, "2": 0.9463},
-                                    "confidence": 0.8622},
-                "blocker_confirm": {"type": "noul", "noul": 0.12}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&answers).unwrap();
-        assert_eq!(parsed.impact_severity, (ImpactSeverity::Severe, 0.8622));
-    }
+    fn classify_risk_area_matches_paths_and_lines_in_priority_order() {
+        let file = |path: &str, lines: &[&str]| ChangedFile {
+            path: path.into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -1,1 +1,1 @@".into(),
+                added: lines.len(),
+                removed: 0,
+                added_lines: lines.iter().map(|s| (*s).to_string()).collect(),
+            }],
+        };
 
-    #[test]
-    fn numeric_score_out_of_range_clamps_to_severe() {
-        let answers: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
-                "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": 9.9},
-                "blocker_confirm": {"type": "noul", "noul": 0.0}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&answers).unwrap();
-        assert_eq!(parsed.impact_severity, (ImpactSeverity::Severe, 1.0));
-    }
+        // Happy paths for each risk area.
+        assert_eq!(
+            classify_risk_area(&[file("src/stripe_client.rs", &[])]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/handler.rs", &["let x = refund_order();"])]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/oauth/login.rs", &[])]),
+            RiskArea::Auth
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/middleware.rs", &["verify_jwt(token)"])]),
+            RiskArea::Auth
+        );
+        assert_eq!(
+            classify_risk_area(&[file(".github/workflows/ci.yml", &[])]),
+            RiskArea::Ci
+        );
+        assert_eq!(
+            classify_risk_area(&[file("db/migrations/001_init.sql", &[])]),
+            RiskArea::Data
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/lib.rs", &["let x = 1;"])]),
+            RiskArea::None
+        );
 
-    #[test]
-    fn errors_on_missing_or_unknown_answers() {
-        // Missing core question.
-        let partial = json!({"risk_area": {"type": "choice", "choice": "none"}});
-        assert!(parse_answers(&partial).is_err());
-        // Unknown choice option.
-        let unknown = json!({"risk_area": {"type": "choice", "choice": "banana"}});
-        assert!(parse_answers(&unknown).is_err());
+        // Priority order: Money > Auth > Ci > Data.
+        assert_eq!(
+            classify_risk_area(&[
+                file("db/schema.sql", &[]),
+                file(".github/workflows/deploy.yml", &[]),
+                file("src/auth.rs", &[]),
+                file("src/billing.rs", &[]),
+            ]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[
+                file("db/schema.sql", &[]),
+                file(".github/workflows/deploy.yml", &[]),
+                file("src/session.rs", &[]),
+            ]),
+            RiskArea::Auth
+        );
+        assert_eq!(
+            classify_risk_area(&[
+                file("db/schema.sql", &[]),
+                file(".github/workflows/deploy.yml", &[]),
+            ]),
+            RiskArea::Ci
+        );
+
+        // Edge cases: Data inspects path only (not added lines); empty diff -> None.
+        assert_eq!(
+            classify_risk_area(&[file("src/lib.rs", &["// database migration sql"])]),
+            RiskArea::None
+        );
+        assert_eq!(classify_risk_area(&[]), RiskArea::None);
     }
 
     #[test]
@@ -666,18 +559,17 @@ mod tests {
         }];
         let state = build_state(&files, &findings);
         assert_eq!(state["context"]["file_count"], 1);
+        assert_eq!(state["context"]["risk_area"], "none");
+        assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
         assert_eq!(state["diff"]["files"][0]["path"], "src/a.rs");
         assert_eq!(state["diff"]["files"][0]["added"], 4);
         assert_eq!(state["findings"][0]["rule_id"], "test/rule");
         let questions = build_questions(&findings);
-        assert_eq!(questions["risk_area"]["type"], "choice");
         assert_eq!(questions["needs_human"]["type"], "noul");
-        assert_eq!(questions["impact_severity"]["criteria"][2], "severe");
-        let instructions = questions["blocker_confirm"]["instructions"]
-            .as_str()
-            .unwrap();
-        assert!(instructions.contains("test/rule"));
-        // M3: one keep/drop/escalate question per finding, quoting it.
+        assert!(questions.get("risk_area").is_none());
+        assert!(questions.get("impact_severity").is_none());
+        assert!(questions.get("blocker_confirm").is_none());
+        // One keep/drop/escalate question per finding, quoting it.
         let q = &questions["finding_0"];
         assert_eq!(q["type"], "choice");
         let instructions = q["instructions"].as_str().unwrap();
@@ -760,67 +652,23 @@ mod tests {
         assert_eq!(state["diff"]["truncated"], false);
     }
     #[test]
-    fn questions_envelope_stamps_wording_version_and_four_core_questions() {
+    fn questions_envelope_stamps_wording_version_and_only_emits_kept_questions() {
         let questions = build_questions(&[]);
         let state = build_state(&[], &[]);
         assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
+        assert_eq!(state["context"]["risk_area"], "none");
         assert!(
             questions.get("wording_version").is_none(),
             "extra keys in the questions map are rejected by the API with HTTP 422"
         );
-        for key in [
-            "money_paths",
-            "idempotency_risk",
-            "missing_dependency",
-            "schedule_conflict",
-        ] {
-            assert_eq!(questions[key]["type"], "noul");
-        }
-        let money = questions["money_paths"]["instructions"].as_str().unwrap();
-        assert!(money.starts_with("Does this diff add or modify a path"));
+        // Only needs_human is emitted when there are no findings.
+        assert_eq!(questions.as_object().unwrap().len(), 1);
         // Predicate-positive needs_human wording: yes = approval required.
         let needs = questions["needs_human"]["instructions"].as_str().unwrap();
         assert_eq!(
             needs,
             "Should a human reviewer approve this diff before it merges?"
         );
-    }
-
-    #[test]
-    fn parses_informational_answers_and_tolerates_missing_ones() {
-        let with_all: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
-                "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0},
-                "money_paths": {"type": "noul", "noul": 0.9},
-                "idempotency_risk": {"type": "noul", "noul": 0.8},
-                "missing_dependency": {"type": "noul", "noul": 0.7},
-                "schedule_conflict": {"type": "noul", "noul": 0.6}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&with_all).unwrap();
-        assert!((parsed.money_paths - 0.9).abs() < f64::EPSILON);
-        assert!((parsed.idempotency_risk - 0.8).abs() < f64::EPSILON);
-        assert!((parsed.missing_dependency - 0.7).abs() < f64::EPSILON);
-        assert!((parsed.schedule_conflict - 0.6).abs() < f64::EPSILON);
-
-        let minimal: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
-                "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&minimal).unwrap();
-        assert_eq!(parsed.money_paths, 0.0);
-        assert_eq!(parsed.idempotency_risk, 0.0);
-        assert_eq!(parsed.missing_dependency, 0.0);
-        assert_eq!(parsed.schedule_conflict, 0.0);
     }
     #[test]
     fn redact_patterns_replaces_secret_shaped_tokens() {
@@ -838,10 +686,7 @@ mod tests {
     fn parses_per_finding_decisions_in_order() {
         let answers: Value = serde_json::from_str(
             r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
                 "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0},
                 "finding_0": {"type": "choice", "choice": "drop",
                               "probabilities": {"keep": 0.05, "drop": 0.95}},
                 "finding_1": {"type": "choice", "choice": "keep", "confidence": 0.9}
@@ -850,38 +695,15 @@ mod tests {
         .unwrap();
         let parsed = parse_answers(&answers).unwrap();
         assert_eq!(parsed.finding_decisions.len(), 2);
-        // probabilities.keep is used when the envelope provides it.
         assert_eq!(parsed.finding_decisions[0].choice, Choice::Drop);
-        assert!((parsed.finding_decisions[0].keep - 0.05).abs() < f64::EPSILON);
         assert_eq!(parsed.finding_decisions[1].choice, Choice::Keep);
-        assert!((parsed.finding_decisions[1].keep - 0.9).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn keep_choice_without_confidence_yields_one_point_zero() {
-        let answers: Value = serde_json::from_str(
-            r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
-                "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0},
-                "finding_0": {"type": "choice", "choice": "keep"}
-            }"#,
-        )
-        .unwrap();
-        let parsed = parse_answers(&answers).unwrap();
-        assert_eq!(parsed.finding_decisions[0].choice, Choice::Keep);
-        assert!((parsed.finding_decisions[0].keep - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn unknown_finding_choice_fails_the_call() {
         let answers: Value = serde_json::from_str(
             r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
                 "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0},
                 "finding_0": {"type": "choice", "choice": "banana"}
             }"#,
         )
@@ -893,10 +715,7 @@ mod tests {
     fn malformed_per_finding_answer_fails_the_call() {
         let answers: Value = serde_json::from_str(
             r#"{
-                "risk_area": {"type": "choice", "choice": "none"},
                 "needs_human": {"type": "noul", "noul": 0.0},
-                "impact_severity": {"type": "score", "score": "routine"},
-                "blocker_confirm": {"type": "noul", "noul": 0.0},
                 "finding_0": {"type": "choice"}
             }"#,
         )

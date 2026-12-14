@@ -1,6 +1,7 @@
 {
   "name": "needs-human",
-  "wording_version": 1,
+  "wording_version": 2,
+  "risk_area": "other",
   "findings": [
     {
       "rule_id": "pay/idempotency-key",
@@ -12,10 +13,7 @@
     }
   ],
   "answers": {
-    "risk_area": {"type": "choice", "choice": "other", "confidence": 0.9},
     "needs_human": {"type": "noul", "noul": 0.8},
-    "impact_severity": {"type": "score", "score": "degraded", "confidence": 0.9},
-    "blocker_confirm": {"type": "noul", "noul": 0.1},
     "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {

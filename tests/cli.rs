@@ -225,9 +225,58 @@ fn review_output_json_is_valid_json_without_prefix_or_suffix() {
     assert_eq!(parsed["schema"], "furet.report/v1");
     assert_eq!(parsed["layer"], "deterministic");
     assert_eq!(parsed["verdict"], "approve");
+    assert_eq!(parsed["risk_area"], "none");
     assert!(parsed.get("needs_human").is_none());
     assert_eq!(parsed["summary"]["total"], 1);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_output_json_and_sarif_emit_valid_stdout() {
+    // Happy path: --output json produces a valid furet.report/v1 JSON envelope on stdout.
+    let json_out = bin()
+        .args(["scan", fixtures_dir().to_str().unwrap(), "--output", "json"])
+        .output()
+        .expect("run furet scan --output json");
+    assert_eq!(
+        json_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+    let parsed_json: serde_json::Value = serde_json::from_str(&json_stdout)
+        .unwrap_or_else(|e| panic!("invalid JSON: {e}\n{json_stdout}"));
+    assert_eq!(parsed_json["schema"], "furet.report/v1");
+    assert!(parsed_json.get("risk_area").is_none());
+    assert!(parsed_json["summary"]["total"].as_u64().unwrap() >= 2);
+
+    // Edge case: --output sarif produces valid SARIF 2.1.0 on stdout (and no extra lines).
+    let sarif_out = bin()
+        .args([
+            "scan",
+            fixtures_dir().to_str().unwrap(),
+            "--output",
+            "sarif",
+        ])
+        .output()
+        .expect("run furet scan --output sarif");
+    assert_eq!(
+        sarif_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&sarif_out.stderr)
+    );
+    let sarif_stdout = String::from_utf8_lossy(&sarif_out.stdout);
+    let parsed_sarif: serde_json::Value = serde_json::from_str(&sarif_stdout)
+        .unwrap_or_else(|e| panic!("invalid SARIF: {e}\n{sarif_stdout}"));
+    assert_eq!(parsed_sarif["version"], "2.1.0");
+    assert!(
+        !parsed_sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

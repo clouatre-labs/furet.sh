@@ -8,7 +8,7 @@ use furet_cli::decision::{self, DecisionLayer};
 use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
 use furet_cli::policy::{self, Verdict};
-use furet_cli::report::Report;
+use furet_cli::report::{OutputFormat, Report};
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
 use std::path::{Path, PathBuf};
@@ -43,19 +43,13 @@ enum Command {
         fail_on: Option<SeverityArg>,
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
-        output: OutputFormat,
+        output: OutputFormatArg,
         /// Force Layer 0 only (skip the decision-model call).
         #[arg(long, default_value_t = false)]
         no_model: bool,
         /// Path to a policy file (furet.toml).
         #[arg(long)]
         policy: Option<PathBuf>,
-        /// Post the report as a PR comment via `gh` (requires --pr).
-        #[arg(long, default_value_t = false)]
-        post: bool,
-        /// PR number to comment on (required by --post).
-        #[arg(long)]
-        pr: Option<u64>,
     },
     /// Scan a file tree with deterministic rules.
     Scan {
@@ -67,9 +61,9 @@ enum Command {
         /// Exclude paths whose component or suffix matches (repeatable).
         #[arg(long = "exclude")]
         excludes: Vec<String>,
-        /// Write a SARIF 2.1.0 report to this file.
-        #[arg(long)]
-        sarif_output: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: OutputFormatArg,
     },
     /// Inspect or validate the review policy.
     Policy {
@@ -119,10 +113,20 @@ impl From<SeverityArg> for Severity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum OutputFormat {
+enum OutputFormatArg {
     Text,
     Json,
     Sarif,
+}
+
+impl From<OutputFormatArg> for OutputFormat {
+    fn from(o: OutputFormatArg) -> Self {
+        match o {
+            OutputFormatArg::Text => OutputFormat::Text,
+            OutputFormatArg::Json => OutputFormat::Json,
+            OutputFormatArg::Sarif => OutputFormat::Sarif,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -146,17 +150,21 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             output,
             no_model,
             policy,
-            post,
-            pr,
         } => review(
-            reference, base, staged, fail_on, output, no_model, policy, post, pr,
+            reference,
+            base,
+            staged,
+            fail_on,
+            output.into(),
+            no_model,
+            policy,
         ),
         Command::Scan {
             path,
             fail_on,
             excludes,
-            sarif_output,
-        } => scan(path, fail_on, excludes, sarif_output),
+            output,
+        } => scan(path, fail_on, excludes, output.into()),
         Command::Policy { command } => match command {
             PolicyCommand::Validate { policy } => policy_validate(policy),
         },
@@ -166,7 +174,6 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn review(
     reference: Option<String>,
     base: Option<String>,
@@ -175,8 +182,6 @@ fn review(
     output: OutputFormat,
     no_model: bool,
     policy_path: Option<PathBuf>,
-    post: bool,
-    pr: Option<u64>,
 ) -> anyhow::Result<u8> {
     let (policy, notes) = policy::load(policy_path.as_deref())?;
     for note in notes {
@@ -235,8 +240,9 @@ fn review(
         println!("{}", layer.header());
     }
 
-    // Merge Layer 0 findings with Layer 1 answers per policy thresholds.
-    let verdict = policy.apply_gate(&mut findings, layer.answers());
+    // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
+    let risk_area = decision::classify_risk_area(&files);
+    let verdict = policy.apply_gate(&mut findings, risk_area, layer.answers());
 
     let layer_name = if layer.answers().is_some() {
         "decision"
@@ -246,6 +252,7 @@ fn review(
     let report = Report::new(findings).with_gate_metadata(
         layer_name,
         verdict.as_str(),
+        risk_area.as_str(),
         layer.answers().map(|a| a.needs_human),
     );
     let text_report = report.render_text();
@@ -254,24 +261,10 @@ fn review(
         OutputFormat::Json => println!("{}", report.render_json()?),
         OutputFormat::Sarif => println!("{}", report.render_sarif()?),
     }
-    // M3 (SPEC §11): --post is explicit opt-in. Failure to post is a
-    // warning; posting does not affect the gate exit code (which fails
-    // on a NeedsHuman or RequestChanges verdict, see gate_exit).
-    if post {
-        match pr {
-            None => anyhow::bail!("--post requires --pr <NUMBER>"),
-            Some(pr_number) => {
-                let body = furet_cli::post::comment_body(&text_report, &report.findings);
-                if let Err(err) = furet_cli::post::post_comment(pr_number, &body) {
-                    eprintln!("warning: failed to post PR comment: {err:#}");
-                }
-            }
-        }
-    }
     if output == OutputFormat::Text
         && let Some(answers) = layer.answers()
     {
-        println!("{}", policy.decision_line(answers, verdict));
+        println!("{}", policy.decision_line(risk_area, answers, verdict));
     }
     let fail_threshold = effective_fail_on(fail_on.map(Severity::from), policy.fail_on);
     let severity_breach = report.findings.iter().any(|f| f.severity >= fail_threshold);
@@ -344,14 +337,14 @@ fn scan(
     path: Option<PathBuf>,
     fail_on: Option<SeverityArg>,
     excludes: Vec<String>,
-    sarif_output: Option<PathBuf>,
+    output: OutputFormat,
 ) -> anyhow::Result<u8> {
     let (policy, _notes) = policy::load(None)?;
     let opts = ScanOptions {
         root: path.unwrap_or_else(|| PathBuf::from(".")),
         fail_on: fail_on.map(Severity::from),
         excludes,
-        sarif_output,
+        output,
     };
     furet_cli::scan::run(&opts, &policy).map(|c| c as u8)
 }
