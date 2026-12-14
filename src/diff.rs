@@ -84,6 +84,14 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
                 hunks: Vec::new(),
             });
             in_hunk = false;
+        } else if line.starts_with("+++ /dev/null") {
+            // Deleted file: no added content, but close `current` so
+            // hunks after the deletion are not misattributed.
+            if let Some(prev) = current.take() {
+                files.push(prev);
+            }
+            current = None;
+            in_hunk = false;
         } else if line.starts_with("@@") {
             if let Some(file) = current.as_mut() {
                 file.hunks.push(Hunk {
@@ -160,5 +168,68 @@ mod tests {
         assert_eq!(hunk.added, 2);
         assert_eq!(hunk.removed, 1);
         assert_eq!(hunk.added_lines, vec!["let x = 1;", "let y = 2;"]);
+    }
+
+    #[test]
+    fn parse_unified_diff_closes_current_on_deleted_file() {
+        // Arrange: a file with a hunk, then a deleted file, then another
+        // file with a hunk. Without closing `current` on `+++ /dev/null`,
+        // the third file's hunks would be attributed to the second path.
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n\
++++ b/src/a.rs\n\
+@@ -1 +1,2 @@\n\
++let a = 1;\n\
+diff --git a/src/b.rs b/src/b.rs\n\
+--- a/src/b.rs\n\
++++ /dev/null\n\
+@@ -1 +0,0 @@\n\
+-gone\n\
+diff --git a/src/c.rs b/src/c.rs\n\
+--- a/src/c.rs\n\
++++ b/src/c.rs\n\
+@@ -1 +1,2 @@\n\
++let c = 3;\n";
+        // Act
+        let files = parse_unified_diff(diff);
+        // Assert
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "src/a.rs");
+        assert_eq!(files[1].path, "src/c.rs");
+        assert_eq!(files[1].hunks[0].added_lines, vec!["let c = 3;"]);
+    }
+
+    #[test]
+    fn parse_unified_diff_pure_deletion_yields_no_entries() {
+        // Arrange: only a deleted file in the diff.
+        let diff = "diff --git a/src/b.rs b/src/b.rs\n\
+deleted file mode 100644\n\
+--- a/src/b.rs\n\
++++ /dev/null\n\
+@@ -1 +0,0 @@\n\
+-gone\n";
+        // Act
+        let files = parse_unified_diff(diff);
+        // Assert: the deletion contributes no ChangedFile entries.
+        assert!(files.is_empty());
+    }
+
+    #[test]
+    fn parse_unified_diff_rename_block_attributes_hunk_to_new_path() {
+        // Arrange: rename metadata lines fall through safely; the hunk
+        // must be attributed to the new path from `+++ b/`.
+        let diff = "diff --git a/src/old.rs b/src/new.rs\n\
+similarity index 90%\n\
+rename from src/old.rs\n\
+rename to src/new.rs\n\
+--- a/src/old.rs\n\
++++ b/src/new.rs\n\
+@@ -1 +1,2 @@\n\
++let n = 1;\n";
+        // Act
+        let files = parse_unified_diff(diff);
+        // Assert
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "src/new.rs");
+        assert_eq!(files[0].hunks[0].added_lines, vec!["let n = 1;"]);
     }
 }
