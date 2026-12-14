@@ -51,5 +51,5 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 ## Read before editing
 
 - `CONTRIBUTING.md`: commits, branches, PR flow.
-- `docs/REPO-STANDARDS.md`: runner policy, golden workflows, rulesets.
+- `docs/REPO-STANDARDS.md`: repo artifact map; runner policy and rulesets live in the [org baseline](https://github.com/clouatre-labs/.github/blob/main/docs/REPO-STANDARDS.md).
 - `docs/SPEC.md`: the authoritative design; keep it in sync with any behavior change.
