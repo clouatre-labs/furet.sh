@@ -8,6 +8,7 @@
 
 use anyhow::Context;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Comment body for a review report: a small markdown preamble with a
 /// findings table, followed by the existing text report.
@@ -35,9 +36,16 @@ pub fn comment_body(report_text: &str, findings: &[crate::findings::Finding]) ->
 /// The body goes through a temp file (`--body-file`) so it is never
 /// mangled by shell quoting.
 pub fn post_comment_with(gh: &Path, pr: u64, body: &str) -> anyhow::Result<()> {
+    // Process id plus a monotonic counter: timestamp granularity is
+    // coarse enough that two parallel callers can share the same
+    // instant, and a shared temp dir would make one caller's cleanup
+    // delete another caller's body file mid-post.
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "furet-comment-{}-{}",
+        "furet-comment-{}-{}-{}",
         std::process::id(),
+        seq,
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
