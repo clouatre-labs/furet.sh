@@ -1,0 +1,60 @@
+# Release: publish the crate to crates.io and create the GitHub Release.
+# KISS, per SPEC §14: single crate, one tag-driven workflow. Version bumps
+# are ordinary PRs to Cargo.toml; a signed tag on main triggers this file.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Publish and Release
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    permissions:
+      contents: write   # create the GitHub Release
+      id-token: write   # crates.io trusted publishing (OIDC token exchange)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          TOML="$(grep -m1 '^version' Cargo.toml | sed 's/version = "\(.*\)"/\1/')"
+          if [ "$TAG" != "$TOML" ]; then
+            echo "ERROR: tag v$TAG does not match Cargo.toml version $TOML"
+            exit 1
+          fi
+          echo "Version verified: $TOML"
+
+      - name: Publish to crates.io (trusted publishing)
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - name: cargo publish
+        run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+      - name: Create GitHub Release
+        run: gh release create "$TAG" --verify-tag --generate-notes --title "furet $TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
