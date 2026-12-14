@@ -138,7 +138,9 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 Transport verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`): Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`.
 
-Core questions: `risk_area` (choice: none/money/auth/ci/data/other), `needs_human` (noul), `impact_severity` (score: routine/degraded/severe), `blocker_confirm` (noul over Layer 0 findings). Per ambiguous Layer 0 finding, one generated `choice` question: `keep / drop / escalate`.
+Core questions (stamped `wording_version: 1` on the questions envelope; bump when instruction text changes): `risk_area` (choice: none/money/auth/ci/data/other), `needs_human` (noul; "Should a human reviewer approve this diff before it merges?"), `impact_severity` (score: routine/degraded/severe), `blocker_confirm` (noul over Layer 0 findings), plus informational noul questions `money_paths`, `idempotency_risk`, `missing_dependency`, `schedule_conflict` — reported but never gating. Per ambiguous Layer 0 finding, one generated `choice` question: `keep / drop / escalate`.
+
+State: metadata-only summaries plus each file's added lines — redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above the threshold fails the gate: exit 1, same as a findings-severity breach.
 
 ### 8.3 Policy table (furet.toml, versioned)
 

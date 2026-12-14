@@ -30,6 +30,25 @@ fn redact(secret: &str) -> String {
     format!("{prefix}…[{} chars redacted]", secret.chars().count())
 }
 
+/// Replace every secret-shaped match in `text` with `[redacted]`, reusing
+/// the hardcoded-credential patterns above (no duplicated regexes). Used
+/// on diff added lines before any payload leaves the process for the
+/// decision model.
+pub fn redact_patterns(text: &str) -> String {
+    let mut out = text.to_string();
+    for re in PATTERNS.iter() {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                let full = caps.get(0).expect("full match exists");
+                let secret = caps.get(caps.len() - 1).expect("capture group exists");
+                let keep = &caps[0][..secret.start() - full.start()];
+                format!("{keep}[redacted]")
+            })
+            .into_owned();
+    }
+    out
+}
+
 /// Flag hardcoded credentials in source files.
 pub struct HardcodedSecret;
 
