@@ -18,7 +18,8 @@ This document maps every repo-level CI and security artifact to its purpose and 
 | `.github/actionlint.yaml` | Declares `oci-arm` to `actionlint` | repo |
 | `.github/CODEOWNERS` | `@clouatre-labs/maintainers` on all paths; `@clouatre-labs/security-reviewers` on `.github/workflows/` | org standard |
 | `REUSE.toml`, `LICENSES/Apache-2.0.txt` | REUSE 3.2 licensing for repo metadata; new source files carry SPDX headers | repo |
-| `renovate.json` | Single root Renovate config extending `local>clouatre-labs/.github//default` | org preset |
+| `.github/renovate.json` | Renovate config extending `local>clouatre-labs/.github//default` | org preset |
+| `.github/zizmor.yml` | Zizmor suppressions (`ref-version-mismatch`, `stale-action-refs` for `ci.yml`) | repo |
 | `.commitlintrc.yml`, `.markdownlint.jsonc` | Commitlint and markdownlint rules read by golden workflows | repo |
 
 *Table 1: Committed CI and security artifacts.*
@@ -53,9 +54,9 @@ EOF
 
 - **Golden workflows over per-repo copies.** Commitlint, TruffleHog, zizmor, REUSE, markdownlint, runner-policy, `setup-gh`, `setup-chrome`, `app-commit`, and the watchdog live once in `clouatre-labs/.github` and are pinned by full commit SHA. Weekly drift is checked by `golden-drift-audit.yml` in `.github`.
 - **Non-SARIF `security-lint.yml` inside `ci.yml`.** Calling `security-lint.yml` inside `ci.yml` works on both public and private repos without Code Security setup, runs `runner-policy`, eliminates separate stub workflows, and keeps every ruleset down to one check name (`CI Result`).
-- **One root `renovate.json`.** Renovate reads root `renovate.json` before `.github/renovate.json`; keeping only the root copy avoids silent drift.
+- **Single `.github/renovate.json`.** Kept under `.github/` alongside other org config files to avoid duplicate configs.
 - **Org-inherited issue and PR templates.** Public `clouatre-labs/.github` provides default issue templates and `PULL_REQUEST_TEMPLATE.md` to every org repo (public and private).
-- **No `.github/zizmor.yml`.** Workflows pass `zizmor --min-severity medium` with zero suppressions.
+- **Scoped `.github/zizmor.yml`.** Ignores `ref-version-mismatch` and `stale-action-refs` for `ci.yml` only; all other zizmor audits run with zero suppressions at `--min-severity medium`.
 
 ## Post-Clone Checklist
 

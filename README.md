@@ -13,38 +13,33 @@ Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/
 
 ## Install
 
-Homebrew (builds from the v0.1.0 tag):
-
-```sh
-brew install clouatre-labs/tap/furet
-```
-
-Or from a Rust toolchain:
+From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust toolchain):
 
 ```sh
 cargo install furet-cli
 ```
 
-Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main` — the release workflow publishes to crates.io via trusted publishing and creates the GitHub Release.
+Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow publishes to crates.io via trusted publishing and creates the GitHub Release. (Homebrew formula is tracked in [docs/SPEC.md](docs/SPEC.md#14-milestones).)
 
 ## Quickstart
 
-Requires a Rust toolchain (stable). Build from source:
+Build from source:
 
 ```sh
 cargo build --release
 ```
 
-Review the working tree against `main` (Layer 0 always; Layer 1 when keys are set):
+Review the working tree (or `--base main` for a PR-style `main...HEAD` diff; Layer 0 always runs, Layer 1 when keys are set):
 
 ```sh
 furet review --base main
 ```
 
-Scan a whole tree keylessly and emit SARIF:
+Scan a whole tree keylessly and emit SARIF or JSON:
 
 ```sh
-furet scan . --sarif-output furet.sarif
+furet scan --output sarif . > furet.sarif
+furet scan --output json .
 ```
 
 List the registered rules and inspect the effective policy:
@@ -54,49 +49,58 @@ furet rules list
 furet policy validate
 ```
 
-Exit codes: `0` = clean, `1` = findings at/above `--fail-on`, `2` = usage or environment error.
+Exit codes: `0` = clean/approved, `1` = findings at/above `--fail-on` or `request_changes`/`needs_human`, `2` = usage or runtime error.
 
 ## Example
 
 ```sh
 $ furet review --base main
-Decision: risk_area=supply_chain (0.87) · impact_severity=moderate (0.61) · needs_human=0.04 → verdict: APPROVE
+decision layer: on — diff sent to Cloudflare Workers AI
+issue  wf/missing-permission  .github/workflows/release.yml:24
+  workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
+  fix: see the linked authority for the recommended fix
+suggestion  parse/fail-open-cast  src/config.rs:41
+  an unchecked nullish default cast (the `??` default is not proven safe for this input)
+  fix: handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting
 
-warning  wf/todo-leftover  src/report.rs:41
-  TODO left in changed code
-  fix: resolve or track the TODO before merging
-
-2 finding(s): warning=1, suggestion=1
+2 finding(s): issue=1, suggestion=1
+Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 ```
 
-Layer 1 asks typed questions (risk area, needs-human, impact severity, blocker confirmation, plus one keep/drop/escalate question per Layer 0 finding) and returns probabilities; verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3). Gate routing follows the model's explicit choice: a drop choice drops the finding, an escalate choice raises it one severity step (capped at issue), and a keep choice leaves it unchanged; `blocker_confirm` at/above `[gate] escalate_threshold` also escalates.
+`risk_area` (`none`, `money`, `auth`, `ci`, `data`, `other`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; `[risk]` rules and `[gate] needs_human_threshold` in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict.
+
+## Agent Contract
+
+Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout (no prose prefix or suffix):
+
+- **Envelope fields:** `schema` (`"furet.report/v1"`), `findings` (each with `rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
+- **Review gate fields** (omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `risk_area`, `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), and `needs_human` (present when Layer 1 ran).
+- **Exit codes:** `0` clean or `approve` below `--fail-on`; `1` findings at/above `--fail-on`, or `verdict` is `request_changes` / `needs_human`; `2` usage or runtime error.
+- **Self-repair loop:** run `furet review --output json`, apply fixes from each finding's `remediation`, and re-run until exit `0`; stop and escalate if `verdict` is `needs_human`.
 
 ## Configuration
 
-- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The report header states which layer saw what (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`); the token is never logged.
-- **`furet.toml`** (optional): policy table with precedence (CLI `--policy` > repo root > built-in defaults). See SPEC §8.3.
+- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The text header states which layer ran (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`); the token is never logged.
+- **`furet.toml`** (optional): policy table with 2-level precedence (`--policy` > repo `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)).
+- **`.furet/environments.toml`** (optional): protected environment inventory for `wf/env-mismatch` (missing or empty file is a no-op):
 
-## Posting to a PR
-
-```sh
-furet review --base main --post --pr 42
-```
-
-Posts the report as a PR comment via `gh pr comment` (requires the `gh` CLI authenticated on the repo). Posting is explicit opt-in — nothing posts on its own — and a posting failure is a warning, never an exit-code change.
+  ```toml
+  protected = ["production"]
+  ```
 
 ## CI self-scan
 
-This repository's CI runs a `Furet Scan` job: it builds the release binary, runs `furet scan --fail-on issue` over the repo itself (fixtures excluded), and uploads the SARIF as a workflow artifact.
+This repository's CI runs a `Furet Scan` job: it builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself.
 
 ## Rules
 
 Eleven rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
 
-- **`hygiene/`** — oversize and generated files
-- **`wf/`** — workflow leftovers
-- **`sec/`** — secret and token detection, output redacted
-- **`parse/`** — syntax and parse hazards
-- **`num/`** — numeric pitfalls
+- **`hygiene/`**: oversize and generated files
+- **`wf/`**: GitHub Actions workflow security and hygiene
+- **`sec/`**: secret and token detection, output redacted
+- **`parse/`**: syntax and parse hazards
+- **`num/`**: numeric pitfalls
 
 ```sh
 furet rules list    # registry with metadata
