@@ -95,6 +95,9 @@ impl Rule for GeneratedFile {
     }
 
     fn check(&self, path: &str, _content: &str) -> Vec<Finding> {
+        if !is_generated(path) {
+            return Vec::new();
+        }
         vec![Finding {
             rule_id: self.meta().id.to_string(),
             severity: self.meta().severity,

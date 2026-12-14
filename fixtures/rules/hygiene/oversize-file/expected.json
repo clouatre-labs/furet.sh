@@ -1,0 +1,3 @@
+[
+  { "rule_id": "hygiene/oversize-file", "severity": "suggestion", "file": "positive.txt" }
+]

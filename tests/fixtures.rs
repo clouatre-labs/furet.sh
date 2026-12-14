@@ -132,9 +132,12 @@ fn registry_covers_every_fixture_rule() {
     let rules = registry();
     // Act: count fixture rule dirs and registered rules.
     let fixture_count = fixture_dirs(&root).len();
-    // Assert: one registered rule per fixture dir (hygiene rules are
-    // covered end-to-end by fixtures/scan and tests/cli.rs).
-    assert_eq!(fixture_count, 9, "expected 9 fixture dirs");
+    // Assert: one fixture dir per registered rule.
+    assert_eq!(
+        fixture_count,
+        rules.len(),
+        "expected one fixture dir per registered rule"
+    );
     for dir in fixture_dirs(&root) {
         let rule_id = dir
             .strip_prefix(&root)
