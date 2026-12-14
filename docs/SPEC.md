@@ -1,10 +1,10 @@
 # Furet — Product Specification
 
-**Version:** 0.2
-**Status:** Active — M0 merged
+**Version:** 0.2.1
+**Status:** Active (v0.2.1 released; v0.3 prep on `main`)
 **Domain:** furet.sh
 **License:** Apache-2.0
-**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (reserved on crates.io at 0.0.1), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
+**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.2.1`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
 **Predecessors:** `aptu`, `aptu-github-app` (archived on Furet's first stable release)
 
 ---
@@ -49,8 +49,7 @@ Direct lessons carried into this spec (from aptu's audit docs):
 - `furet review` on a branch gives a findings report in seconds, zero configuration.
 - Layer 0 alone catches the aptu-blocker families: CI workflow permissions/environments, cron window sanity, fail-open parsing, numeric-constant sanity, secrets, injection markers.
 - Layer 1 (Clef 2) supplies risk routing and judgment calls with calibrated probabilities, in a single request.
-- CI gating via `--fail-on` and exit codes; SARIF for GitHub Code Scanning.
-- Optional posting of findings as PR comments via `gh`, opt-in.
+- CI gating via `--fail-on`, verdicts, and exit codes; SARIF for GitHub Code Scanning.
 - A fixture eval suite that scores every change to rules or policy; Layer 0 fixtures run in CI without any key.
 
 ### Non-goals
@@ -68,9 +67,9 @@ Direct lessons carried into this spec (from aptu's audit docs):
 | User | Use case |
 |---|---|
 | Solo maintainer | `furet review` before opening a PR |
-| Team in CI | `furet review --fail-on high,critical` as a required check; SARIF upload |
+| Team in CI | `furet review --fail-on issue` as a required check; SARIF upload |
 | Reviewer of AI-generated PRs | Gate the class of PRs aptu's AI review failed on |
-| Security-minded repo owner | `furet scan --sarif-output` on push, no model key required |
+| Security-minded repo owner | `furet scan --output sarif` on push, no model key required |
 
 ## 6. Architecture
 
@@ -88,21 +87,22 @@ git diff / working tree
 ```text
 src/
 ├── main.rs          # CLI (clap derive)
+├── lib.rs           # library root
 ├── diff.rs          # git plumbing: unified diff parsing
 ├── findings.rs      # Finding type, severity, confidence
 ├── rules/           # Layer 0: one module per rule family
-│   ├── hygiene.rs   # size, generated files          (M0, done)
-│   ├── secrets.rs   # ported from aptu              (M1)
-│   ├── workflow.rs  # permissions, env, cron        (M1)
-│   ├── parsing.rs   # fail-open casts               (M1)
-│   └── numeric.rs   # constant sanity               (M1)
-├── decision.rs      # Layer 1: Clef 2 client         (M2)
-├── policy.rs        # policy table load + apply
+│   ├── mod.rs       # registry and RuleContext (.furet/environments.toml)
+│   ├── hygiene.rs   # size, generated files
+│   ├── secrets.rs   # secret and token patterns
+│   ├── workflow.rs  # permissions, env, cron
+│   ├── parsing.rs   # fail-open casts, permissive defaults
+│   └── numeric.rs   # constant sanity, percent bounds
+├── decision.rs      # Layer 1: Clef 2 client + deterministic risk_area
+├── policy.rs        # policy table load + verdict gate
 ├── report.rs        # text/JSON/SARIF renderers
-├── scan.rs          # whole-tree scan
-└── post.rs          # optional gh posting            (M3)
+└── scan.rs          # whole-tree scan
 fixtures/            # eval corpus: files + expected findings
-tests/
+tests/               # CLI, fixture-gate, and eval-replay tests
 ```
 
 ## 7. Layer 0 — Deterministic findings engine
@@ -138,9 +138,11 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 Transport verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`): Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`.
 
-Core questions (stamped `wording_version: 1` on the questions envelope; bump when instruction text changes): `risk_area` (choice: none/money/auth/ci/data/other), `needs_human` (noul; "Should a human reviewer approve this diff before it merges?"), `impact_severity` (score: routine/degraded/severe), `blocker_confirm` (noul over Layer 0 findings), plus informational noul questions `money_paths`, `idempotency_risk`, `missing_dependency`, `schedule_conflict` — reported but never gating. Per ambiguous Layer 0 finding, one generated `choice` question: `keep / drop / escalate`.
+Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in `state`; the `questions` object contains only question specs because the API rejects extra keys): `needs_human` (noul; `"Should a human reviewer approve this diff before it merges?"`), plus one generated `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`.
 
-State: metadata-only summaries plus each file's added lines — redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above the threshold fails the gate: exit 1, same as a findings-severity breach.
+`risk_area` (`none`, `money`, `auth`, `ci`, `data`, `other`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
+
+State: metadata-only summaries plus each file's added lines, redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
 
 ### 8.3 Policy table (furet.toml, versioned)
 
@@ -151,7 +153,6 @@ version = 1
 [gate]
 fail_on = ["issue"]
 needs_human_threshold = 0.65
-escalate_threshold = 0.75
 
 [risk]
 money = { verdict = "request_changes", min_severity = "warning" }
@@ -160,7 +161,7 @@ auth  = { verdict = "request_changes", min_severity = "warning" }
 
 The policy table is the only behavior-tuning surface: data, not prompt text, diffed in PRs like code, exercised by the eval suite. No prompt overrides, no model tier settings.
 
-Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/`, replay them through `decision::parse_answers` and the verdict gate in `tests/eval_replay.rs` (pinned to `Policy::default()`, never `policy::load`), and tune `[gate]` thresholds from the results. Each envelope is stamped with the question wording it was recorded against (`decision::WORDING_VERSION`, mirrored as `context.wording_version` in the state and as `wording_version` on both decision-layer JSONL lines in the nightly eval); a replay against a different wording fails with a re-record instruction, so threshold changes never silently reuse answers to reworded questions.
+Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/`, replay them through `decision::parse_answers` and `Policy::apply_gate` in `tests/eval_replay.rs` (pinned to `Policy::default()`, never `policy::load`), and tune `[gate]` thresholds from the results. Each envelope is stamped with the question wording it was recorded against (`decision::WORDING_VERSION`, mirrored as `context.wording_version` in `state`); a replay against a different wording fails with a re-record instruction, so threshold changes never silently reuse answers to reworded questions.
 
 ### 8.4 Degradation
 
@@ -168,68 +169,82 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 - Decision call fails or times out (10 s hard limit) → same as no-key mode with a warning line. No retries, no fallback chain.
 - Cloudflare is the only Layer 1 provider at launch; the client is ~200 LOC, so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
 
-## 9. CLI reference (v0.1)
+## 9. CLI reference
 
 ```text
-furet review [REF]         Find defects in the diff between <ref> (default: merge-base with default branch) and the working tree
-  --base <REF>             Base ref; alone, diffs REF...HEAD (PR-style); with REF, diffs REF...REF
-  --staged                 Review only staged changes
-  --fail-on <SEV,...>      Exit 1 when findings at these severities exist (default: issue)
-  --output text|json|sarif Output format (default: text)
-  --post                   Post the report as a PR comment via gh (requires --pr and gh auth)
-  --no-model               Force Layer 0 only
-  --policy <PATH>          Policy table override
+furet review [REFERENCE]     Find defects in the working tree (default), staged diff, or ref range
+  --base <BASE>              Base ref; alone, diffs BASE...HEAD; with REFERENCE, diffs BASE...REFERENCE
+  --staged                   Review only staged changes
+  --fail-on <SEV>            Lowest severity that fails the run: info|suggestion|warning|issue (overrides policy.fail_on)
+  --output <text|json|sarif> Output format (default: text)
+  --no-model                 Force Layer 0 only
+  --policy <PATH>            Policy table override
 
-furet scan [PATH]          Layer 0 over a whole tree (no diff, no model). Default: "."
-  --fail-on <SEV,...>      Same semantics as review
-  --exclude <PREFIX>       Repeatable path excludes
-  --sarif-output <PATH>    SARIF for GitHub Code Scanning
+furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."
+  --fail-on <SEV>            Same semantics as review
+  --exclude <PREFIX>         Repeatable path excludes (matches component or suffix)
+  --output <text|json|sarif> Output format (default: text)
 
-furet policy validate      Validate the policy table and print the effective config
-furet rules list           List rule IDs, severities, and override status
+furet policy validate        Validate the policy table and print the effective config
+  --policy <PATH>            Optional policy table path
+furet rules list             List rule IDs, severities, confidence, and override status
 ```
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | No findings at or above `--fail-on` |
-| 1 | Findings at or above `--fail-on` (the CI gate) |
-| 2 | Usage or environment error |
+| 0 | Clean / `approve` with no findings at or above `--fail-on` |
+| 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
+| 2 | Usage or runtime error |
 
 ### Report format (text)
 
 ```text
-furet review — 12 files, +482/−91 — decision layer: on
+decision layer: on — diff sent to Cloudflare Workers AI
+issue  wf/missing-permission  .github/workflows/payout.yml:31
+  workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
+  fix: see the linked authority for the recommended fix
 
-ISSUE    wf/missing-permission  .github/workflows/payout.yml:31
-         `gh pr create` requires `pull-requests: write`; the workflow declares none.
-         Fix: add permissions: { pull-requests: write }.
-         https://docs.github.com/...
-
-Decision: risk_area=money (0.94) · needs_human=0.88 → verdict: REQUEST CHANGES
-Gate: exit 1 (2 issue findings ≥ fail-on threshold)
+1 finding(s): issue=1
+Decision: risk_area=money · needs_human=0.88 → verdict: REQUEST_CHANGES
 ```
 
-JSON and SARIF mirror the same data, one schema, versioned (`"schema": "furet.report/v1"`).
+### Agent contract (`furet.report/v1`)
+
+With `--output json` on `review` or `scan`, stdout is a single self-contained JSON document (`"schema": "furet.report/v1"`) with no prefix or suffix prose:
+
+- Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
+- Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `risk_area`, and `needs_human` (omitted when Layer 1 did not run).
+- SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
 ## 10. Configuration
 
-Zero configuration for the default experience. The only optional config file is the policy table (`furet.toml` in repo root, or `~/.config/furet/policy.toml`); repo root wins. Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (decision layer only), `gh` (only for `--post`). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
+Zero configuration for the default experience. Optional files:
+
+- **`furet.toml`** (policy table): 2-level precedence (`--policy <PATH>` > repo-root `furet.toml` > built-in defaults; no merge semantics).
+- **`.furet/environments.toml`** (protected environment inventory for `wf/env-mismatch`):
+
+  ```toml
+  protected = ["production", "staging"]
+  ```
+
+  Missing, empty, or unparsable `.furet/environments.toml` is a no-op (never an error).
+
+Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
 ## 11. Integration
 
 - **Pre-commit / pre-push:** `furet review --staged --fail-on issue`
-- **CI:** `furet review --fail-on warning`, optional SARIF upload to Code Scanning. No `GITHUB_TOKEN` needed for the review itself.
+- **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed.
 - **GitHub Action (optional, later):** thin `action.yml` wrapping the installed binary.
-- **Posting:** `--post` shells out to `gh pr comment`. Explicit opt-in; nothing posts on its own.
 
 ## 12. Security, privacy, supply chain
 
 - Layer 0 is local-only by construction: no network code in `rules/`, `diff.rs`, or `report.rs`; enforced by the offline test suite.
 - Layer 1 sends the diff to Cloudflare Workers AI under zero data retention. The report header states which layer saw what.
 - Secret redaction on diff assembly, byte caps before any send.
-- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, cargo-deny advisories, SARIF self-scan in CI.
+- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories` in CI, self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
 
 ## 13. Evaluation and quality gates
 
@@ -245,24 +260,23 @@ Zero configuration for the default experience. The only optional config file is 
 | **M0 — Skeleton** | Crate `furet-cli`, CLI shape, diff plumbing, Finding/report/SARIF, `scan` end-to-end, hygiene rules | `furet scan` returns findings; fixtures in CI | **Done** (PR #2) |
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
-| **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via explicit model choice with `[gate] escalate_threshold` for blocker confirmation, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
-| **Release engineering (v0.1.0)** | crates.io 0.1.0 publish (trusted publishing, tag-driven `release.yml`), Homebrew formula in `clouatre-labs/homebrew-tap`, aptu repo archival | v0.1.0 shipped on crates.io and Homebrew | **Done** |
-| **Nightly eval** | `.github/workflows/nightly.yml`: fixture-gate threshold check, per-rule metrics JSONL artifact, decision-layer eval when credentials exist | Nightly run green; metrics artifact published daily | **Done** |
-| **Deferred — remaining release engineering** | docs page, SLSA provenance | post-0.1.0 | Explicitly deferred |
+| **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
+| **Release engineering** | crates.io `0.1.0`–`0.2.1` published (trusted publishing, tag-driven `release.yml`), aptu repo archival | `furet-cli` `0.2.1` live on crates.io | **Done** |
+| **Deferred — remaining release engineering** | Homebrew formula (`clouatre-labs/homebrew-tap`), docs page, SLSA provenance | post-0.2.1 | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → replay (`tests/eval_replay.rs`, pinned `Policy::default()`, stale-wording guard) → tune `[gate]` thresholds in `furet.toml`. Nightly metrics JSONL groups decision lines by `wording_version` |
+| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → replay (`tests/eval_replay.rs`, pinned `Policy::default()`, stale-wording guard) → tune `[gate]` thresholds in `furet.toml` |
 | Rules produce noise | Anti-fixture per rule; `--fail-on` defaults to `issue`; severity is policy, reversible without a release |
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
-| furet name collisions | Resolved: crate `furet-cli` (reserved), Homebrew formula name free, binary `furet` |
+| furet name collisions | Resolved: crate `furet-cli` (published), Homebrew formula name free, binary `furet` |
 
 ## 16. Resolved decisions
 
-1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; 0.1.0 shipped 2026-12-14 via tag `v0.1.0`.
+1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; `0.1.0` shipped 2026-12-14 via tag `v0.1.0`; currently at `0.2.1`.
 2. **Parsing rules at PoC:** regex-based (KISS); tree-sitter grammars deferred until regex precision is measured against the fixture corpus.
 3. **SARIF input merge:** out of scope for PoC; `furet scan` stays strictly first-party findings.
-4. **Policy precedence:** repo-root `furet.toml` wins over `~/.config/furet/policy.toml`; no merge semantics.
+4. **Policy precedence:** `--policy` wins over repo-root `furet.toml`, which wins over built-in defaults; no merge semantics.
 5. **Decision-layer caching:** deferred; re-reviews are cheap enough at PoC scale.
