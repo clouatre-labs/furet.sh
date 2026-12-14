@@ -4,9 +4,10 @@
 //! `furet` CLI entry point.
 
 use clap::{Parser, Subcommand, ValueEnum};
+use furet_cli::decision::{self, DecisionLayer};
 use furet_cli::diff::{DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
-use furet_cli::policy::Policy;
+use furet_cli::policy;
 use furet_cli::report::Report;
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
@@ -27,7 +28,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Review a git diff (Layer 0 rules; decision model comes later).
+    /// Review a git diff (Layer 0 rules + optional Layer 1 decision model).
     Review {
         /// Optional ref to review; defaults to the working tree.
         reference: Option<String>,
@@ -43,10 +44,10 @@ enum Command {
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         output: OutputFormat,
-        /// Skip the decision-model call (Layer 1, not yet implemented).
+        /// Force Layer 0 only (skip the decision-model call).
         #[arg(long, default_value_t = false)]
         no_model: bool,
-        /// Path to a policy file (furet.toml); parsing is a stub in M0.
+        /// Path to a policy file (furet.toml).
         #[arg(long)]
         policy: Option<PathBuf>,
     },
@@ -165,14 +166,9 @@ fn review(
     no_model: bool,
     policy_path: Option<PathBuf>,
 ) -> anyhow::Result<u8> {
-    let (policy, notes) = Policy::load(policy_path.as_deref())?;
+    let (policy, notes) = policy::load(policy_path.as_deref())?;
     for note in notes {
         eprintln!("{note}");
-    }
-    if !no_model {
-        eprintln!(
-            "note: decision model (Layer 1) is not yet implemented; running Layer 0 rules only"
-        );
     }
 
     let target = if staged {
@@ -196,11 +192,36 @@ fn review(
         }
     }
 
+    // Layer 1: one Clef 2 call; missing keys or a failed call degrade to
+    // Layer 0 only (SPEC §8.4). Never fatal, no retries.
+    let layer: DecisionLayer = if no_model {
+        DecisionLayer::Skipped
+    } else {
+        match decision::credentials() {
+            None => DecisionLayer::Skipped,
+            Some(creds) => {
+                let state = decision::build_state(&files, &findings);
+                let questions = decision::build_questions(&findings);
+                match decision::call(&creds, &state, &questions) {
+                    Ok(answers) => DecisionLayer::Active(answers),
+                    Err(warning) => DecisionLayer::Failed(warning),
+                }
+            }
+        }
+    };
+    println!("{}", layer.header());
+
+    // Merge Layer 0 findings with Layer 1 answers per policy thresholds.
+    let verdict = policy.apply_gate(&mut findings, layer.answers());
+
     let report = Report::new(findings);
     match output {
         OutputFormat::Text => print!("{}", report.render_text()),
         OutputFormat::Json => println!("{}", report.render_json()?),
         OutputFormat::Sarif => println!("{}", report.render_sarif()?),
+    }
+    if let Some(answers) = layer.answers() {
+        println!("{}", policy.decision_line(answers, verdict));
     }
     let fail_threshold: Severity = fail_on.into();
     if report
@@ -219,7 +240,7 @@ fn scan(
     excludes: Vec<String>,
     sarif_output: Option<PathBuf>,
 ) -> anyhow::Result<u8> {
-    let (policy, _notes) = Policy::load(None)?;
+    let (policy, _notes) = policy::load(None)?;
     let opts = ScanOptions {
         root: path.unwrap_or_else(|| PathBuf::from(".")),
         fail_on: fail_on.map(Severity::from),
@@ -230,7 +251,7 @@ fn scan(
 }
 
 fn policy_validate(policy_path: Option<PathBuf>) -> anyhow::Result<u8> {
-    let (policy, notes) = Policy::load(policy_path.as_deref())?;
+    let (policy, notes) = policy::load(policy_path.as_deref())?;
     for note in notes {
         eprintln!("{note}");
     }

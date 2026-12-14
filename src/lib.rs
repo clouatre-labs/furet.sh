@@ -6,6 +6,7 @@
 //! Layer 0 runs deterministic rules over git diffs and file trees.
 //! Layer 1 (a single decision-model call) is intentionally out of scope for M0.
 
+pub mod decision;
 pub mod diff;
 pub mod findings;
 pub mod policy;
