@@ -244,7 +244,8 @@ Zero configuration for the default experience. The only optional config file is 
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via `[gate] drop_threshold`/`escalate_threshold`, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
-| **Deferred — release engineering** | docs page, Homebrew formula, crates.io 0.1.0 publish, SLSA provenance, aptu repo archival | v0.1.0 on crates.io/Homebrew | Explicitly deferred |
+| **Release engineering (v0.1.0)** | crates.io 0.1.0 publish (trusted publishing, tag-driven `release.yml`), Homebrew formula in `clouatre-labs/homebrew-tap`, aptu repo archival | v0.1.0 shipped on crates.io and Homebrew | **Done** |
+| **Deferred — remaining release engineering** | docs page, SLSA provenance | post-0.1.0 | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
@@ -257,7 +258,7 @@ Zero configuration for the default experience. The only optional config file is 
 
 ## 16. Resolved decisions
 
-1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; 0.1.0 reserved for the M3 release.
+1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; 0.1.0 shipped 2026-12-14 via tag `v0.1.0`.
 2. **Parsing rules at PoC:** regex-based (KISS); tree-sitter grammars deferred until regex precision is measured against the fixture corpus.
 3. **SARIF input merge:** out of scope for PoC; `furet scan` stays strictly first-party findings.
 4. **Policy precedence:** repo-root `furet.toml` wins over `~/.config/furet/policy.toml`; no merge semantics.
