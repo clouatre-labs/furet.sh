@@ -17,7 +17,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r#"(?i)(api[_-]?key|secret[_-]?key|access[_-]?token)\s*[=:]\s*["']([a-zA-Z0-9_\-]{20,})["']"#,
         r#"(?i)(password|passwd|pwd)\s*[=:]\s*["']([^"']{8,})["']"#,
-        r#"(ghs_[A-Za-z0-9._-]{36,})"#,
+        r#"((?:ghp_|ghs_|ghu_|gho_|github_pat_)[A-Za-z0-9_]{30,})"#,
     ]
     .iter()
     .map(|p| Regex::new(p).expect("valid regex"))

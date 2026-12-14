@@ -3,3 +3,4 @@ const config = {
   apiKeyHint: "short",
 };
 module.exports = config;
+const TOO_SHORT = "ghp_abc";
