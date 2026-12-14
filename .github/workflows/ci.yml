@@ -52,7 +52,7 @@ jobs:
       - name: Build furet
         run: cargo build --release
       - name: Self-scan
-        run: ./target/release/furet scan --fail-on issue --exclude fixtures --sarif-output furet.sarif .
+        run: ./target/release/furet scan --fail-on issue --exclude fixtures .
 
   changes:
     name: Path Filter

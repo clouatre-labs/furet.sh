@@ -10,7 +10,6 @@ pub mod decision;
 pub mod diff;
 pub mod findings;
 pub mod policy;
-pub mod post;
 pub mod report;
 pub mod rules;
 pub mod scan;

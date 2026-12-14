@@ -5,7 +5,7 @@
 
 use crate::findings::{Finding, Severity};
 use crate::policy::Policy;
-use crate::report::Report;
+use crate::report::{OutputFormat, Report};
 use crate::rules::registry;
 use anyhow::Context;
 use std::fs;
@@ -20,7 +20,7 @@ pub struct ScanOptions {
     /// Explicit `--fail-on` override; falls back to the policy default.
     pub fail_on: Option<Severity>,
     pub excludes: Vec<String>,
-    pub sarif_output: Option<PathBuf>,
+    pub output: OutputFormat,
 }
 
 /// Run the scan and return the exit code (0 clean, 1 findings at/above
@@ -29,35 +29,16 @@ pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
     let findings = scan_tree(&opts.root, &opts.excludes)?;
     let fail_on = opts.fail_on.unwrap_or(policy.fail_on);
     let report = Report::new(findings);
-    emit(&report, opts.output_target(), opts.sarif_output.as_deref())?;
+    emit(&report, opts.output)?;
     let should_fail = report.findings.iter().any(|f| f.severity >= fail_on);
     Ok(if should_fail { 1 } else { 0 })
 }
 
-enum OutputTarget {
-    Text,
-    Sarif,
-}
-
-impl ScanOptions {
-    fn output_target(&self) -> OutputTarget {
-        if self.sarif_output.is_some() {
-            OutputTarget::Sarif
-        } else {
-            OutputTarget::Text
-        }
-    }
-}
-
-fn emit(report: &Report, target: OutputTarget, sarif_path: Option<&Path>) -> anyhow::Result<()> {
-    match target {
-        OutputTarget::Text => print!("{}", report.render_text()),
-        OutputTarget::Sarif => {
-            let sarif = report.render_sarif()?;
-            let path = sarif_path.context("sarif output path missing")?;
-            fs::write(path, sarif + "\n")
-                .with_context(|| format!("failed to write SARIF to {}", path.display()))?;
-        }
+fn emit(report: &Report, output: OutputFormat) -> anyhow::Result<()> {
+    match output {
+        OutputFormat::Text => print!("{}", report.render_text()),
+        OutputFormat::Json => println!("{}", report.render_json()?),
+        OutputFormat::Sarif => println!("{}", report.render_sarif()?),
     }
     Ok(())
 }
