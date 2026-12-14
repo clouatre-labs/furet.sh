@@ -261,8 +261,8 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
-| **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io | **Done** |
-| **Deferred — remaining release engineering** | Homebrew formula (`clouatre-labs/homebrew-tap`), docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
+| **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io and Homebrew | **Done** |
+| **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
 
 ## 15. Risks and mitigations
 

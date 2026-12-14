@@ -39,7 +39,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 
 ## Releases
 
-- Crate `furet-cli` is published on crates.io at `0.3.1`; Homebrew formula (`clouatre-labs/homebrew-tap`) and SLSA provenance are tracked in `docs/SPEC.md` §14.
+- Crate `furet-cli` is published on crates.io at `0.3.1` and distributed via Homebrew (`clouatre-labs/homebrew-tap`); SLSA provenance is tracked in `docs/SPEC.md` §14.
 - Release versions live in `Cargo.toml`; bump and merge before the GitHub release; release tags are immutable.
 
 ## Do not
