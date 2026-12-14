@@ -13,7 +13,19 @@ Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/
 
 ## Install
 
-Placeholder — publish to crates.io as `furet-cli` (crate name reserved) in a later milestone; a Homebrew formula in `clouatre-labs/homebrew-tap` follows the tagged release.
+Homebrew (builds from the v0.1.0 tag):
+
+```sh
+brew install clouatre-labs/tap/furet
+```
+
+Or from a Rust toolchain:
+
+```sh
+cargo install furet-cli
+```
+
+Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main` — the release workflow publishes to crates.io via trusted publishing and creates the GitHub Release.
 
 ## Quickstart
 
