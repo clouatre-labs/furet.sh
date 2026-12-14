@@ -247,6 +247,7 @@ Zero configuration for the default experience. The only optional config file is 
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via `[gate] drop_threshold`/`escalate_threshold`, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
 | **Release engineering (v0.1.0)** | crates.io 0.1.0 publish (trusted publishing, tag-driven `release.yml`), Homebrew formula in `clouatre-labs/homebrew-tap`, aptu repo archival | v0.1.0 shipped on crates.io and Homebrew | **Done** |
+| **Nightly eval** | `.github/workflows/nightly.yml`: fixture-gate threshold check, per-rule metrics JSONL artifact, decision-layer eval when credentials exist | Nightly run green; metrics artifact published daily | **Done** |
 | **Deferred — remaining release engineering** | docs page, SLSA provenance | post-0.1.0 | Explicitly deferred |
 
 ## 15. Risks and mitigations
