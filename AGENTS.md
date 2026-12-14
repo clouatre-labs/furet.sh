@@ -2,15 +2,18 @@
 
 ## Project overview
 
-<!-- One paragraph: what this repo does, who uses it, primary language/framework. -->
+furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + thin `main.rs` bin): Layer 0 runs keyless deterministic rules (families `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys. Layout: `src/rules/` holds the rule registry and fixture-gated implementations, `src/diff.rs` the git diff targeting, `src/decision.rs` the Clef client, `src/policy.rs` the policy table and gate, `src/report.rs` the renderers, `src/scan.rs` the tree scanner, `src/post.rs` the `gh` PR-comment path. The design spec is `docs/SPEC.md` (§14 tracks deferred work; §16 records naming decisions).
 
 ## Stack & Commands
 
-```bash
-# build:  <fill in>
-# test:   <fill in>
-# lint:   actionlint && zizmor --min-severity medium .github/workflows && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint
-# format: <fill in>
+Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_json, toml 0.9, ureq 2, anyhow.
+
+```sh
+# build:  cargo build --release
+# test:   cargo test
+# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --profile ci -- -D warnings && cargo fmt --check && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint
+# format: cargo fmt
+# run:    cargo run -- review --base main   (or scan / rules list / policy validate)
 ```
 
 ## Standards
@@ -27,18 +30,26 @@
 ## Testing
 
 - One happy path and one edge case per behavior; AAA pattern (Arrange, Act, Assert).
+- Every rule is fixture-gated: a rule change must pass its positive, negative, and near-miss fixtures in `fixtures/` (see the fixture-gate harness in `tests/`).
 
 ## Labels and Milestones
 
 - Prefer Conventional Commits labels (`feat`, `fix`, `docs`, `chore`, `refactor`, `ci`, `test`, `perf`) plus domain (`dependencies`, `security`) and meta labels (`good first issue`, `help wanted`, `duplicate`, `invalid`, `question`, `wontfix`).
 - Theme-based milestones with due dates; close a milestone with its last issue and move carry-over to the current quarter.
 
+## Releases
+
+- Crate `furet-cli` is reserved on crates.io at 0.0.1 (placeholder); 0.1.0 is saved for the first tagged release, followed by a Homebrew formula in `clouatre-labs/homebrew-tap` and SLSA provenance (SPEC §14).
+- Release versions live in `Cargo.toml`; bump and merge before the GitHub release; release tags are immutable.
+
 ## Do not
 
 - Add dependencies without justification in the PR description.
 - Implement features or modify files outside the assigned issue scope.
+- Change a rule's behavior without updating its fixture corpus.
 
 ## Read before editing
 
 - `CONTRIBUTING.md`: commits, branches, PR flow.
 - `docs/REPO-STANDARDS.md`: runner policy, golden workflows, rulesets.
+- `docs/SPEC.md`: the authoritative design; keep it in sync with any behavior change.
