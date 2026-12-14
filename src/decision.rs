@@ -147,10 +147,34 @@ impl ImpactSeverity {
     }
 }
 
+/// Parsed keep/drop/escalate choice from a per-finding answer. The gate
+/// routes on this directly; probabilities only supplement it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Keep,
+    Drop,
+    Escalate,
+}
+
+impl Choice {
+    fn parse(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "keep" => Ok(Choice::Keep),
+            "drop" => Ok(Choice::Drop),
+            "escalate" => Ok(Choice::Escalate),
+            other => Err(anyhow::anyhow!("unknown finding choice: {other:?}")),
+        }
+    }
+}
+
 /// Per-finding decision from the generated keep/drop/escalate question.
 #[derive(Debug, Clone)]
 pub struct FindingDecision {
-    /// Model probability that the finding should be kept as-is.
+    /// The model's explicit selection; the authoritative gate signal.
+    pub choice: Choice,
+    /// `probabilities.keep` when the envelope provides it; otherwise a
+    /// confidence-derived value for `keep` (1.0 when absent) and 1.0 for
+    /// `drop`/`escalate` (the choice routes those, not a complement).
     pub keep: f64,
 }
 
@@ -270,10 +294,11 @@ fn answer_probability(answer: &Value, selected: &str) -> Option<f64> {
 }
 
 /// Keep-probability for a per-finding choice answer: the `keep` entry of
-/// `probabilities` when present; otherwise the `confidence` when the model
-/// picked `keep`, its complement when it picked `drop`/`escalate`, and 1.0
-/// when no probability is given at all (the selection is authoritative).
-fn keep_probability(answer: &Value) -> f64 {
+/// `probabilities` when present; otherwise the `confidence` for a `keep`
+/// selection (1.0 when absent). For `drop`/`escalate` no keep value is
+/// derived from confidence — the choice itself routes the gate, so
+/// inverting the confidence (the old behavior) is neither needed nor used.
+fn keep_probability(answer: &Value, choice: Choice) -> f64 {
     if let Some(p) = answer
         .get("probabilities")
         .and_then(|p| p.get("keep"))
@@ -281,14 +306,12 @@ fn keep_probability(answer: &Value) -> f64 {
     {
         return p;
     }
-    match (
-        answer.get("choice").and_then(Value::as_str),
-        answer.get("confidence").and_then(Value::as_f64),
-    ) {
-        (Some("keep"), Some(c)) => c,
-        (Some("keep"), None) => 1.0,
-        (_, Some(c)) => 1.0 - c,
-        (_, None) => 1.0,
+    match choice {
+        Choice::Keep => answer
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0),
+        Choice::Drop | Choice::Escalate => 1.0,
     }
 }
 
@@ -352,11 +375,14 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
         let Some(a) = answers.get(format!("finding_{idx}")) else {
             break;
         };
-        if a.get("choice").and_then(Value::as_str).is_none() {
-            anyhow::bail!("finding_{idx} answer missing choice");
-        }
+        let choice_str = a
+            .get("choice")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("finding_{idx} answer missing choice"))?;
+        let choice = Choice::parse(choice_str)?;
         finding_decisions.push(FindingDecision {
-            keep: keep_probability(a),
+            choice,
+            keep: keep_probability(a, choice),
         });
     }
 
@@ -588,8 +614,43 @@ mod tests {
         .unwrap();
         let parsed = parse_answers(&answers).unwrap();
         assert_eq!(parsed.finding_decisions.len(), 2);
+        // probabilities.keep is used when the envelope provides it.
+        assert_eq!(parsed.finding_decisions[0].choice, Choice::Drop);
         assert!((parsed.finding_decisions[0].keep - 0.05).abs() < f64::EPSILON);
+        assert_eq!(parsed.finding_decisions[1].choice, Choice::Keep);
         assert!((parsed.finding_decisions[1].keep - 0.9).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn keep_choice_without_confidence_yields_one_point_zero() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice", "choice": "keep"}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.finding_decisions[0].choice, Choice::Keep);
+        assert!((parsed.finding_decisions[0].keep - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn unknown_finding_choice_fails_the_call() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice", "choice": "banana"}
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_answers(&answers).is_err());
     }
 
     #[test]

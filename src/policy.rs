@@ -262,10 +262,9 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
 
 impl Policy {
     /// Merge Layer 0 findings with Layer 1 answers into a verdict:
-    /// 1. Per-finding decisions (M3, `[gate]` thresholds): keep-probability
-    ///    below `drop_threshold` drops the finding; at/above
-    ///    `escalate_threshold` escalates it one step (capped at `issue`);
-    ///    in between it is kept unchanged.
+    /// 1. Per-finding decisions (M3): the model's explicit choice routes
+    ///    the gate — `drop` drops the finding, `escalate` raises it one
+    ///    step (capped at `issue`), `keep` keeps it unchanged.
     /// 2. `blocker_confirm` at/above `escalate_threshold` escalates the most
     ///    severe surviving finding by one step (capped at `issue`).
     /// 3. A routed risk area with a surviving finding at/above its
@@ -281,17 +280,20 @@ impl Policy {
         answers: Option<&DecisionAnswers>,
     ) -> Verdict {
         if let Some(a) = answers {
-            // Per-finding keep/drop/escalate, in finding order. An answer
-            // count mismatch keeps everything (fail-safe).
+            // Per-finding keep/drop/escalate, in finding order. The model's
+            // explicit choice routes the gate: only `drop` drops, `escalate`
+            // raises one step (capped at `issue`), `keep` keeps as-is. An
+            // answer count mismatch keeps everything (fail-safe).
             if a.finding_decisions.len() == findings.len() {
                 let mut kept = Vec::with_capacity(findings.len());
                 for (f, d) in findings.drain(..).zip(&a.finding_decisions) {
-                    if d.keep < self.drop_threshold {
-                        continue; // dropped
-                    }
                     let mut f = f;
-                    if d.keep >= self.escalate_threshold {
-                        f.severity = f.severity.next_up();
+                    match d.choice {
+                        crate::decision::Choice::Drop => continue, // dropped
+                        crate::decision::Choice::Escalate => {
+                            f.severity = f.severity.next_up();
+                        }
+                        crate::decision::Choice::Keep => {}
                     }
                     kept.push(f);
                 }
@@ -494,41 +496,59 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
 
     // M3: drop_threshold wiring (keep/drop/escalate per finding).
 
-    fn with_decisions(mut base: DecisionAnswers, keeps: &[f64]) -> DecisionAnswers {
-        base.finding_decisions = keeps
-            .iter()
-            .map(|k| crate::decision::FindingDecision { keep: *k })
-            .collect();
+    fn with_decisions(
+        mut base: DecisionAnswers,
+        decisions: &[crate::decision::FindingDecision],
+    ) -> DecisionAnswers {
+        base.finding_decisions = decisions.to_vec();
         base
     }
 
+    fn decision(choice: crate::decision::Choice, keep: f64) -> crate::decision::FindingDecision {
+        crate::decision::FindingDecision { choice, keep }
+    }
+
     #[test]
-    fn keep_below_drop_threshold_drops_the_finding() {
-        let policy = Policy::default(); // drop_threshold 0.30, escalate 0.75
+    fn drop_choice_drops_the_finding_regardless_of_confidence() {
+        let policy = Policy::default();
         let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
-        let a = answers(RiskArea::Other, 0.0, 0.0);
-        let a = with_decisions(a, &[0.10, 0.10]);
+        // High confidence on a drop selection must still drop (the old
+        // code inverted confidence into a keep probability and kept it).
+        let a = with_decisions(
+            answers(RiskArea::Other, 0.0, 0.0),
+            &[
+                decision(crate::decision::Choice::Drop, 0.95),
+                decision(crate::decision::Choice::Drop, 0.95),
+            ],
+        );
         assert_eq!(policy.apply_gate(&mut findings, Some(&a)), Verdict::Approve);
         assert!(findings.is_empty());
     }
 
     #[test]
-    fn keep_between_thresholds_keeps_finding_unchanged() {
+    fn keep_choice_keeps_finding_unchanged() {
         let policy = Policy::default();
         let mut findings = vec![finding(Severity::Warning)];
-        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.50]);
+        let a = with_decisions(
+            answers(RiskArea::Other, 0.0, 0.0),
+            &[decision(crate::decision::Choice::Keep, 0.50)],
+        );
         policy.apply_gate(&mut findings, Some(&a));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Warning);
     }
 
     #[test]
-    fn keep_at_or_above_escalate_threshold_escalates_one_step_capped() {
+    fn escalate_choice_survives_and_escalates_one_step_capped() {
         let policy = Policy::default();
-        // warning -> issue
+        // High confidence, warning -> issue.
         let mut findings = vec![finding(Severity::Warning)];
-        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.80]);
+        let a = with_decisions(
+            answers(RiskArea::Other, 0.0, 0.0),
+            &[decision(crate::decision::Choice::Escalate, 0.90)],
+        );
         policy.apply_gate(&mut findings, Some(&a));
+        assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Issue);
         // capped at issue
         let mut findings = vec![finding(Severity::Issue)];
@@ -545,7 +565,10 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         assert_eq!(findings.len(), 1);
         // Decision present but per-finding answers missing/mismatched.
         let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
-        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.10]);
+        let a = with_decisions(
+            answers(RiskArea::Other, 0.0, 0.0),
+            &[decision(crate::decision::Choice::Drop, 0.10)],
+        );
         policy.apply_gate(&mut findings, Some(&a));
         assert_eq!(findings.len(), 2);
         assert_eq!(findings[0].severity, Severity::Warning);
@@ -555,7 +578,10 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
     fn dropped_findings_do_not_route_risk_verdict_or_fail_gate() {
         let policy = Policy::default();
         let mut findings = vec![finding(Severity::Warning)];
-        let a = with_decisions(answers(RiskArea::Money, 0.0, 0.0), &[0.05]);
+        let a = with_decisions(
+            answers(RiskArea::Money, 0.0, 0.0),
+            &[decision(crate::decision::Choice::Drop, 0.05)],
+        );
         assert_eq!(policy.apply_gate(&mut findings, Some(&a)), Verdict::Approve);
         assert!(findings.is_empty());
     }
