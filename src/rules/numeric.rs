@@ -181,6 +181,16 @@ impl Rule for ConstantOrderOfMagnitude {
                 }
                 // Skip values that overflow i64; magnitudes beyond i64 are
                 // unrepresentable here and not advisory-worthy.
+                let digits = cap
+                    .get(1)
+                    .expect("group 1")
+                    .as_str()
+                    .replace('_', "")
+                    .chars()
+                    .count();
+                if digits < 5 {
+                    continue;
+                }
                 let Ok(value): Result<i64, _> = cap
                     .get(1)
                     .expect("group 1")

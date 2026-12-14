@@ -42,6 +42,9 @@ impl Rule for OversizeFile {
     }
 
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+        if is_generated(path) {
+            return Vec::new();
+        }
         let lines = content.lines().count();
         if lines <= OVERSIZE_FILE_LINES {
             return Vec::new();
