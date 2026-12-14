@@ -198,11 +198,12 @@ fn review(
     // Apply path-applicable rules to the full content of each changed
     // file; unreadable or binary files contribute path-only checks.
     let rules = registry();
+    let ctx = furet_cli::rules::load_context(Path::new("."));
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
         let content = diff::file_content(Path::new("."), &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            findings.extend(r.check(&f.path, &content));
+            findings.extend(r.check_with(&f.path, &content, &ctx));
         }
     }
 

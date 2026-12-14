@@ -69,7 +69,8 @@ fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
     }
     let mut findings = Vec::new();
     let rules = registry();
-    walk(root, root, excludes, &rules, &mut findings)?;
+    let ctx = crate::rules::load_context(root);
+    walk(root, root, excludes, &rules, &ctx, &mut findings)?;
     findings.sort_by(|a, b| (&a.file, a.line, &a.rule_id).cmp(&(&b.file, b.line, &b.rule_id)));
     Ok(findings)
 }
@@ -79,6 +80,7 @@ fn walk(
     dir: &Path,
     excludes: &[String],
     rules: &[Box<dyn crate::rules::Rule>],
+    ctx: &crate::rules::RuleContext,
     findings: &mut Vec<Finding>,
 ) -> anyhow::Result<()> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -97,7 +99,7 @@ fn walk(
             if SKIPPED_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            walk(root, &entry, excludes, rules, findings)?;
+            walk(root, &entry, excludes, rules, ctx, findings)?;
         } else {
             let rel = entry
                 .strip_prefix(root)
@@ -114,7 +116,7 @@ fn walk(
             };
             for rule in rules {
                 if rule.applies(&rel) {
-                    findings.extend(rule.check(&rel, &content));
+                    findings.extend(rule.check_with(&rel, &content, ctx));
                 }
             }
         }

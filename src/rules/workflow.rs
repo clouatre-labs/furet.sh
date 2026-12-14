@@ -4,7 +4,7 @@
 //! GitHub Actions workflow rules: token permissions, untrusted checkout,
 //! and cron schedules that cannot fire as intended.
 
-use super::{Rule, RuleMeta};
+use super::{Rule, RuleContext, RuleMeta};
 use crate::findings::{Confidence, Finding, Origin, Severity};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -178,5 +178,99 @@ impl Rule for CronWindow {
             }
         }
         findings
+    }
+}
+
+/// Flag workflow `environment:` usage of names absent from the protected
+/// environments inventory (`.furet/environments.toml`, audit blocker 4).
+pub struct EnvMismatch;
+
+static ENV_INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^[ \t]*environment:[ \t]+([A-Za-z0-9_.-]+)[ \t]*$").expect("valid regex")
+});
+
+static ENV_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^[ \t]*environment:[ \t]*\n[ \t]+name:[ \t]+([A-Za-z0-9_.-]+)")
+        .expect("valid regex")
+});
+
+impl Rule for EnvMismatch {
+    fn meta(&self) -> &RuleMeta {
+        static META: RuleMeta = RuleMeta {
+            id: "wf/env-mismatch",
+            severity: Severity::Issue,
+            confidence: Confidence::Certain,
+            description: "Workflow uses an environment that is not declared in .furet/environments.toml",
+            authority: "https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments",
+        };
+        &META
+    }
+
+    fn applies(&self, path: &str) -> bool {
+        is_workflow(path)
+    }
+
+    fn check(&self, _path: &str, _content: &str) -> Vec<Finding> {
+        // Pure path: no inventory, so no protected set to check against.
+        Vec::new()
+    }
+
+    fn check_with(&self, path: &str, content: &str, ctx: &RuleContext) -> Vec<Finding> {
+        // Missing or empty inventory is a no-op, never an error.
+        if ctx.protected_environments.is_empty() {
+            return Vec::new();
+        }
+        let mut findings = Vec::new();
+        let mut used = Vec::new();
+        for re in [&ENV_INLINE, &ENV_BLOCK] {
+            for cap in re.captures_iter(content) {
+                let whole = cap.get(0).expect("match 0 exists");
+                let name = cap.get(1).expect("group 1 exists").as_str().trim();
+                let line = content[..whole.start()].lines().count() as u32 + 1;
+                used.push((name.to_string(), line));
+            }
+        }
+        for (name, line) in used {
+            if !ctx.protected_environments.iter().any(|p| p == &name) {
+                let msg = format!(
+                    "environment `{name}` is not declared in .furet/environments.toml; add it to the protected inventory or use a declared environment"
+                );
+                findings.push(finding(self.meta(), path, line, msg));
+            }
+        }
+        findings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::RuleContext;
+
+    #[test]
+    fn missing_inventory_yields_no_findings() {
+        // Arrange: a workflow using an undeclared environment, empty context.
+        let rule = EnvMismatch;
+        let content = "jobs:\n  deploy:\n    environment: production\n";
+        let ctx = RuleContext::default();
+        // Act: run with an empty protected list.
+        let findings = rule.check_with("positive.yml", content, &ctx);
+        // Assert: no-op, never an error.
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn block_form_resolves_the_name_sub_key() {
+        // Arrange: block-form environment with a `name:` sub-key, one protected.
+        let rule = EnvMismatch;
+        let content = "jobs:\n  deploy:\n    environment:\n      name: production\n";
+        let ctx = RuleContext {
+            protected_environments: vec!["staging".to_string()],
+        };
+        // Act: run against the workflow.
+        let findings = rule.check_with("positive.yml", content, &ctx);
+        // Assert: the block-form name resolves and fires once.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, "wf/env-mismatch");
     }
 }

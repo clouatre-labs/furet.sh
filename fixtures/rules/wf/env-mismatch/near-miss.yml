@@ -1,0 +1,10 @@
+name: deploy
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # rollout to production is handled elsewhere
+    environment:
+      name: disbursement
+    steps:
+      - run: ./deploy.sh

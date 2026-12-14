@@ -10,6 +10,9 @@ pub mod secrets;
 pub mod workflow;
 
 use crate::findings::Finding;
+use serde::Deserialize;
+use std::fs;
+use std::path::Path;
 
 /// Static metadata for a rule, surfaced by `furet rules list`.
 #[derive(Debug, Clone)]
@@ -22,6 +25,31 @@ pub struct RuleMeta {
     pub authority: &'static str,
 }
 
+/// Per-run context threaded to rules that need repo-level configuration.
+#[derive(Debug, Clone, Default)]
+pub struct RuleContext {
+    /// Protected environment names from `.furet/environments.toml`.
+    pub protected_environments: Vec<String>,
+}
+
+/// Load a rule context from a repo root. A missing or unparsable
+/// `.furet/environments.toml` is a no-op (empty context), never an error.
+pub fn load_context(root: &Path) -> RuleContext {
+    let path = root.join(".furet/environments.toml");
+    let Ok(content) = fs::read_to_string(path) else {
+        return RuleContext::default();
+    };
+    #[derive(Deserialize, Default)]
+    struct Inventory {
+        #[serde(default)]
+        protected: Vec<String>,
+    }
+    let inventory: Inventory = toml::from_str(&content).unwrap_or(Inventory::default());
+    RuleContext {
+        protected_environments: inventory.protected,
+    }
+}
+
 /// A furet rule: a pure function from file content to findings,
 /// with a path applicability predicate.
 pub trait Rule: Sync {
@@ -30,6 +58,10 @@ pub trait Rule: Sync {
     fn applies(&self, path: &str) -> bool;
     /// Run the rule against one file's content.
     fn check(&self, path: &str, content: &str) -> Vec<Finding>;
+    /// Run the rule with per-run context. Defaults to the pure `check`.
+    fn check_with(&self, path: &str, content: &str, _ctx: &RuleContext) -> Vec<Finding> {
+        self.check(path, content)
+    }
 }
 
 /// All registered rules, in stable order.
@@ -40,6 +72,7 @@ pub fn registry() -> Vec<Box<dyn Rule>> {
         Box::new(workflow::MissingPermission),
         Box::new(workflow::PullRequestTarget),
         Box::new(workflow::CronWindow),
+        Box::new(workflow::EnvMismatch),
         Box::new(secrets::HardcodedSecret),
         Box::new(parsing::FailOpenCast),
         Box::new(parsing::UnknownToPermissive),
