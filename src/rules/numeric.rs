@@ -88,7 +88,12 @@ impl Rule for PercentBounds {
             for cap in ASSIGNMENT.captures_iter(line) {
                 let id = cap.get(1).expect("group 1").as_str();
                 let raw = cap.get(2).expect("group 2").as_str();
-                let value: i64 = raw.replace('_', "").parse().expect("digits parse to i64");
+                // Skip values that overflow i64 (arbitrary-precision or
+                // pathological literals); bounds checks only make sense
+                // for representable numbers.
+                let Ok(value): Result<i64, _> = raw.replace('_', "").parse() else {
+                    continue;
+                };
                 let lower = id.to_lowercase();
                 if !is_percent_context(id) {
                     continue;
@@ -174,13 +179,17 @@ impl Rule for ConstantOrderOfMagnitude {
                 if start > 0 && line.as_bytes()[start - 1] == b'.' {
                     continue;
                 }
-                let value: i64 = cap
+                // Skip values that overflow i64; magnitudes beyond i64 are
+                // unrepresentable here and not advisory-worthy.
+                let Ok(value): Result<i64, _> = cap
                     .get(1)
                     .expect("group 1")
                     .as_str()
                     .replace('_', "")
                     .parse()
-                    .expect("digits parse to i64");
+                else {
+                    continue;
+                };
                 if value >= HUGE || (value > 0 && value <= TINY) {
                     findings.push(finding(
                         self.meta(),

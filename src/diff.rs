@@ -109,3 +109,28 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
     }
     files
 }
+
+/// Load the full content of a changed file for rule checking.
+/// Working-tree and staged targets read from disk (the tree already
+/// reflects those changes); a range target reads the file at the
+/// reference commit via `git show`.
+pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option<String> {
+    match target {
+        DiffTarget::WorkingTree | DiffTarget::Staged => {
+            std::fs::read_to_string(repo_root.join(path)).ok()
+        }
+        DiffTarget::Range { reference, .. } => {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(repo_root)
+                .arg("show")
+                .arg(format!("{reference}:{path}"))
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            String::from_utf8(output.stdout).ok()
+        }
+    }
+}

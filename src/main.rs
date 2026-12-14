@@ -5,7 +5,7 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use furet_cli::decision::{self, DecisionLayer};
-use furet_cli::diff::{DiffTarget, changed_files};
+use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
 use furet_cli::policy;
 use furet_cli::report::Report;
@@ -195,12 +195,14 @@ fn review(
     };
     let files = changed_files(Path::new("."), &target)?;
 
-    // M0: apply path-applicability rules to changed paths.
+    // Apply path-applicable rules to the full content of each changed
+    // file; unreadable or binary files contribute path-only checks.
     let rules = registry();
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
+        let content = diff::file_content(Path::new("."), &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            findings.extend(r.check(&f.path, ""));
+            findings.extend(r.check(&f.path, &content));
         }
     }
 
