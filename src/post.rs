@@ -134,7 +134,10 @@ mod tests {
         let gh = dir.join("gh");
         // Act / Assert: posting fails (main.rs turns this into a warning).
         let err = post_comment_with(&gh, 7, "body").unwrap_err();
-        assert!(err.to_string().contains("gh pr comment failed"));
+        assert!(
+            err.to_string().contains("gh pr comment failed"),
+            "unexpected error: {err:#}"
+        );
     }
 
     #[test]
