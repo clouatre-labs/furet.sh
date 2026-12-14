@@ -262,22 +262,46 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
 
 impl Policy {
     /// Merge Layer 0 findings with Layer 1 answers into a verdict:
-    /// 1. `blocker_confirm` at/above `escalate_threshold` escalates the most
-    ///    severe finding by one step (capped at `issue`).
-    /// 2. A routed risk area with a finding at/above its `min_severity`
-    ///    yields that rule's verdict (request_changes).
-    /// 3. `needs_human` at/above `needs_human_threshold` yields NEEDS_HUMAN.
-    /// 4. Otherwise APPROVE.
+    /// 1. Per-finding decisions (M3, `[gate]` thresholds): keep-probability
+    ///    below `drop_threshold` drops the finding; at/above
+    ///    `escalate_threshold` escalates it one step (capped at `issue`);
+    ///    in between it is kept unchanged.
+    /// 2. `blocker_confirm` at/above `escalate_threshold` escalates the most
+    ///    severe surviving finding by one step (capped at `issue`).
+    /// 3. A routed risk area with a surviving finding at/above its
+    ///    `min_severity` yields that rule's verdict (request_changes).
+    /// 4. `needs_human` at/above `needs_human_threshold` yields NEEDS_HUMAN.
+    /// 5. Otherwise APPROVE.
+    ///
+    /// When `answers` is `None` (decision layer skipped or failed) every
+    /// finding is kept; drops never happen without a decision layer.
     pub fn apply_gate(
         &self,
-        findings: &mut [Finding],
+        findings: &mut Vec<Finding>,
         answers: Option<&DecisionAnswers>,
     ) -> Verdict {
-        if let Some(a) = answers
-            && a.blocker_confirm >= self.escalate_threshold
-            && let Some(top) = findings.iter_mut().max_by_key(|f| f.severity)
-        {
-            top.severity = top.severity.next_up();
+        if let Some(a) = answers {
+            // Per-finding keep/drop/escalate, in finding order. An answer
+            // count mismatch keeps everything (fail-safe).
+            if a.finding_decisions.len() == findings.len() {
+                let mut kept = Vec::with_capacity(findings.len());
+                for (f, d) in findings.drain(..).zip(&a.finding_decisions) {
+                    if d.keep < self.drop_threshold {
+                        continue; // dropped
+                    }
+                    let mut f = f;
+                    if d.keep >= self.escalate_threshold {
+                        f.severity = f.severity.next_up();
+                    }
+                    kept.push(f);
+                }
+                *findings = kept;
+            }
+            if a.blocker_confirm >= self.escalate_threshold
+                && let Some(top) = findings.iter_mut().max_by_key(|f| f.severity)
+            {
+                top.severity = top.severity.next_up();
+            }
         }
         if let Some(a) = answers {
             if let Some(rule) = self.risk.get(a.risk_area.0.as_str())
@@ -332,6 +356,7 @@ mod tests {
             needs_human,
             impact_severity: (ImpactSeverity::Degraded, 0.5),
             blocker_confirm: blocker,
+            finding_decisions: Vec::new(),
         }
     }
 
@@ -465,5 +490,73 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         assert_eq!(policy.apply_gate(&mut findings, None), Verdict::Approve);
         assert_eq!(findings[0].severity, Severity::Warning);
+    }
+
+    // M3: drop_threshold wiring (keep/drop/escalate per finding).
+
+    fn with_decisions(mut base: DecisionAnswers, keeps: &[f64]) -> DecisionAnswers {
+        base.finding_decisions = keeps
+            .iter()
+            .map(|k| crate::decision::FindingDecision { keep: *k })
+            .collect();
+        base
+    }
+
+    #[test]
+    fn keep_below_drop_threshold_drops_the_finding() {
+        let policy = Policy::default(); // drop_threshold 0.30, escalate 0.75
+        let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
+        let a = answers(RiskArea::Other, 0.0, 0.0);
+        let a = with_decisions(a, &[0.10, 0.10]);
+        assert_eq!(policy.apply_gate(&mut findings, Some(&a)), Verdict::Approve);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn keep_between_thresholds_keeps_finding_unchanged() {
+        let policy = Policy::default();
+        let mut findings = vec![finding(Severity::Warning)];
+        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.50]);
+        policy.apply_gate(&mut findings, Some(&a));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn keep_at_or_above_escalate_threshold_escalates_one_step_capped() {
+        let policy = Policy::default();
+        // warning -> issue
+        let mut findings = vec![finding(Severity::Warning)];
+        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.80]);
+        policy.apply_gate(&mut findings, Some(&a));
+        assert_eq!(findings[0].severity, Severity::Issue);
+        // capped at issue
+        let mut findings = vec![finding(Severity::Issue)];
+        policy.apply_gate(&mut findings, Some(&a));
+        assert_eq!(findings[0].severity, Severity::Issue);
+    }
+
+    #[test]
+    fn skipped_or_mismatched_decisions_keep_all_findings() {
+        let policy = Policy::default();
+        // No decision layer at all.
+        let mut findings = vec![finding(Severity::Warning)];
+        policy.apply_gate(&mut findings, None);
+        assert_eq!(findings.len(), 1);
+        // Decision present but per-finding answers missing/mismatched.
+        let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
+        let a = with_decisions(answers(RiskArea::Other, 0.0, 0.0), &[0.10]);
+        policy.apply_gate(&mut findings, Some(&a));
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn dropped_findings_do_not_route_risk_verdict_or_fail_gate() {
+        let policy = Policy::default();
+        let mut findings = vec![finding(Severity::Warning)];
+        let a = with_decisions(answers(RiskArea::Money, 0.0, 0.0), &[0.05]);
+        assert_eq!(policy.apply_gate(&mut findings, Some(&a)), Verdict::Approve);
+        assert!(findings.is_empty());
     }
 }

@@ -50,6 +50,12 @@ enum Command {
         /// Path to a policy file (furet.toml).
         #[arg(long)]
         policy: Option<PathBuf>,
+        /// Post the report as a PR comment via `gh` (requires --pr).
+        #[arg(long, default_value_t = false)]
+        post: bool,
+        /// PR number to comment on (required by --post).
+        #[arg(long)]
+        pr: Option<u64>,
     },
     /// Scan a file tree with deterministic rules.
     Scan {
@@ -140,7 +146,11 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             output,
             no_model,
             policy,
-        } => review(reference, base, staged, fail_on, output, no_model, policy),
+            post,
+            pr,
+        } => review(
+            reference, base, staged, fail_on, output, no_model, policy, post, pr,
+        ),
         Command::Scan {
             path,
             fail_on,
@@ -165,6 +175,8 @@ fn review(
     output: OutputFormat,
     no_model: bool,
     policy_path: Option<PathBuf>,
+    post: bool,
+    pr: Option<u64>,
 ) -> anyhow::Result<u8> {
     let (policy, notes) = policy::load(policy_path.as_deref())?;
     for note in notes {
@@ -215,10 +227,24 @@ fn review(
     let verdict = policy.apply_gate(&mut findings, layer.answers());
 
     let report = Report::new(findings);
+    let text_report = report.render_text();
     match output {
-        OutputFormat::Text => print!("{}", report.render_text()),
+        OutputFormat::Text => print!("{text_report}"),
         OutputFormat::Json => println!("{}", report.render_json()?),
         OutputFormat::Sarif => println!("{}", report.render_sarif()?),
+    }
+    // M3 (SPEC §11): --post is explicit opt-in. Failure to post is a
+    // warning; it never changes the exit code.
+    if post {
+        match pr {
+            None => anyhow::bail!("--post requires --pr <NUMBER>"),
+            Some(pr_number) => {
+                let body = furet_cli::post::comment_body(&text_report, &report.findings);
+                if let Err(err) = furet_cli::post::post_comment(pr_number, &body) {
+                    eprintln!("warning: failed to post PR comment: {err:#}");
+                }
+            }
+        }
     }
     if let Some(answers) = layer.answers() {
         println!("{}", policy.decision_line(answers, verdict));
