@@ -1,6 +1,6 @@
 # Repository Standards
 
-This document maps every repo-level CI and security artifact to its purpose and records the decisions behind it. Org-wide methodology and golden workflows live in `clouatre-labs/.github` (`ORG-STANDARDS.md`, `docs/golden-workflows.md`); this file describes how this template calls them.
+This document maps every repo-level CI and security artifact to its purpose and records the decisions behind it. Org-wide methodology and golden workflows live in `clouatre-labs/.github` (`ORG-STANDARDS.md`, `docs/golden-workflows.md`); this file describes how this repository calls them.
 
 ## Runner Policy
 
