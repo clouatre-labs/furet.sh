@@ -241,9 +241,10 @@ Zero configuration for the default experience. The only optional config file is 
 | Milestone | Deliverable | Exit criteria | Status |
 |---|---|---|---|
 | **M0 — Skeleton** | Crate `furet-cli`, CLI shape, diff plumbing, Finding/report/SARIF, `scan` end-to-end, hygiene rules | `furet scan` returns findings; fixtures in CI | **Done** (PR #2) |
-| **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | In progress |
-| **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | Planned |
-| **M3 — Polish + release** | `--post`, SARIF upload job, docs page, release engineering; archive aptu repos | v0.1.0 on crates.io/Homebrew | Planned |
+| **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
+| **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
+| **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via `[gate] drop_threshold`/`escalate_threshold`, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
+| **Deferred — release engineering** | docs page, Homebrew formula, crates.io 0.1.0 publish, SLSA provenance, aptu repo archival | v0.1.0 on crates.io/Homebrew | Explicitly deferred |
 
 ## 15. Risks and mitigations
 

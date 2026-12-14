@@ -147,6 +147,13 @@ impl ImpactSeverity {
     }
 }
 
+/// Per-finding decision from the generated keep/drop/escalate question.
+#[derive(Debug, Clone)]
+pub struct FindingDecision {
+    /// Model probability that the finding should be kept as-is.
+    pub keep: f64,
+}
+
 /// Typed answers parsed from the `result.answers` envelope, each with its
 /// probability.
 #[derive(Debug, Clone)]
@@ -155,6 +162,11 @@ pub struct DecisionAnswers {
     pub needs_human: f64,
     pub impact_severity: (ImpactSeverity, f64),
     pub blocker_confirm: f64,
+    /// One decision per Layer 0 finding, in finding order (M3:
+    /// keep/drop/escalate wiring for `drop_threshold`). Empty when the run
+    /// had no findings or the envelope omitted the per-finding answers
+    /// (in which case every finding is kept).
+    pub finding_decisions: Vec<FindingDecision>,
 }
 
 /// Build the minimal request state: diff shape (paths, hunk headers, line
@@ -197,7 +209,7 @@ pub fn build_questions(findings: &[Finding]) -> Value {
             .collect::<Vec<_>>()
             .join("; ")
     };
-    json!({
+    let mut questions = json!({
         "risk_area": {
             "type": "choice",
             "instructions": "Which risk area best describes this diff?",
@@ -221,7 +233,24 @@ pub fn build_questions(findings: &[Finding]) -> Value {
                 "Is any of these Layer 0 findings a merge blocker? Findings: {findings_list}"
             ),
         },
-    })
+    });
+    // M3: one keep/drop/escalate choice question per Layer 0 finding,
+    // instructions quoting the finding so the model judges the actual
+    // text. The policy table ([gate] drop/escalate_threshold) decides
+    // the outcome; answers are keyed `finding_<i>` in finding order.
+    for (i, f) in findings.iter().enumerate() {
+        questions[format!("finding_{i}")] = json!({
+            "type": "choice",
+            "instructions": format!(
+                "For the finding {}: {} (at {}:{}), should it be kept, dropped, or escalated?",
+                f.rule_id, f.message, f.file, f.line
+            ),
+            "criteria": {
+                "keep": null, "drop": null, "escalate": null,
+            },
+        });
+    }
+    questions
 }
 
 /// Best-effort probability for a choice/score answer: `confidence`, then the
@@ -240,9 +269,35 @@ fn answer_probability(answer: &Value, selected: &str) -> Option<f64> {
     None
 }
 
+/// Keep-probability for a per-finding choice answer: the `keep` entry of
+/// `probabilities` when present; otherwise the `confidence` when the model
+/// picked `keep`, its complement when it picked `drop`/`escalate`, and 1.0
+/// when no probability is given at all (the selection is authoritative).
+fn keep_probability(answer: &Value) -> f64 {
+    if let Some(p) = answer
+        .get("probabilities")
+        .and_then(|p| p.get("keep"))
+        .and_then(Value::as_f64)
+    {
+        return p;
+    }
+    match (
+        answer.get("choice").and_then(Value::as_str),
+        answer.get("confidence").and_then(Value::as_f64),
+    ) {
+        (Some("keep"), Some(c)) => c,
+        (Some("keep"), None) => 1.0,
+        (_, Some(c)) => 1.0 - c,
+        (_, None) => 1.0,
+    }
+}
+
 /// Parse the `result.answers` object into typed answers. Errors on missing
 /// or malformed core answers; probabilities fall back to 1.0 when the
 /// envelope omits confidence (the selection itself is authoritative).
+/// Per-finding answers (`finding_<i>`) are collected in order; a missing
+/// or malformed one degrades the whole call so the gate keeps every
+/// finding (SPEC §8.4 semantics).
 pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
     let risk_answer = answers
         .get("risk_area")
@@ -280,11 +335,25 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
         .and_then(Value::as_f64)
         .ok_or_else(|| anyhow::anyhow!("blocker_confirm answer missing noul probability"))?;
 
+    let mut finding_decisions = Vec::new();
+    for idx in 0.. {
+        let Some(a) = answers.get(format!("finding_{idx}")) else {
+            break;
+        };
+        if a.get("choice").and_then(Value::as_str).is_none() {
+            anyhow::bail!("finding_{idx} answer missing choice");
+        }
+        finding_decisions.push(FindingDecision {
+            keep: keep_probability(a),
+        });
+    }
+
     Ok(DecisionAnswers {
         risk_area,
         needs_human,
         impact_severity,
         blocker_confirm,
+        finding_decisions,
     })
 }
 
@@ -446,5 +515,49 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(instructions.contains("test/rule"));
+        // M3: one keep/drop/escalate question per finding, quoting it.
+        let q = &questions["finding_0"];
+        assert_eq!(q["type"], "choice");
+        let instructions = q["instructions"].as_str().unwrap();
+        assert!(instructions.contains("test/rule"));
+        assert!(instructions.contains("src/a.rs:2"));
+        assert!(q["criteria"].get("keep").is_some());
+        assert!(q["criteria"].get("drop").is_some());
+        assert!(q["criteria"].get("escalate").is_some());
+    }
+
+    #[test]
+    fn parses_per_finding_decisions_in_order() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice", "choice": "drop",
+                              "probabilities": {"keep": 0.05, "drop": 0.95}},
+                "finding_1": {"type": "choice", "choice": "keep", "confidence": 0.9}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.finding_decisions.len(), 2);
+        assert!((parsed.finding_decisions[0].keep - 0.05).abs() < f64::EPSILON);
+        assert!((parsed.finding_decisions[1].keep - 0.9).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn malformed_per_finding_answer_fails_the_call() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice"}
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_answers(&answers).is_err());
     }
 }
