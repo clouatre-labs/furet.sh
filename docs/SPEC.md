@@ -273,10 +273,42 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
 | furet name collisions | Resolved: crate `furet-cli` (published), Homebrew formula name free, binary `furet` |
 
-## 16. Resolved decisions
+## Annexe A — Architecture Decision Records
 
-1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; `0.1.0` shipped 2026-12-14 via tag `v0.1.0`; currently at `0.3.1`.
-2. **Parsing rules at PoC:** regex-based (KISS); tree-sitter grammars deferred until regex precision is measured against the fixture corpus.
-3. **SARIF input merge:** out of scope for PoC; `furet scan` stays strictly first-party findings.
-4. **Policy precedence:** `--policy` wins over repo-root `furet.toml`, which wins over built-in defaults; no merge semantics.
-5. **Decision-layer caching:** deferred; re-reviews are cheap enough at PoC scale.
+Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause N" refers to aptu's review-miss audit (see §2).
+
+### ADR-1 — Two layers: deterministic Layer 0 + exactly one Clef 2 call (accepted)
+
+**Context.** aptu's one-pass model both detected and judged, and missed 6 blockers (audit root cause 1).
+**Decision.** A deterministic Layer 0 over diffs and trees; at most one Clef 2 call answering typed questions about Layer 0 findings.
+**Consequences.** Detection is reproducible and offline; the model answers only what rules cannot.
+
+### ADR-2 — Keyless Layer 0 gate, fail-safe degradation (accepted)
+
+**Context.** CI gates must run without secrets; aptu degraded silently.
+**Decision.** Layer 0 always runs keyless. A missing key, failed call, or timeout degrades to Layer 0 only — a supported mode, never a retry or fallback.
+**Consequences.** One endpoint, one model, no fallback chain. Caching deferred; re-reviews are cheap.
+
+### ADR-3 — Policy-is-code (accepted)
+
+**Context.** aptu tuned gate behavior in prompt prose, biasing toward empty findings (audit root cause 3).
+**Decision.** All tuning lives in a versioned `furet.toml`, diffed in PRs like code. No prompt overrides.
+**Consequences.** Gate behavior is exercised by the eval-replay suite and reversible without a release.
+
+### ADR-4 — Regex rules, fixture-gated; tree-sitter deferred (accepted)
+
+**Context.** The PoC needs provable precision, not parsing depth.
+**Decision.** Rules are regex-based, each gated by positive, negative, and near-miss fixtures. Tree-sitter waits until regex precision is measured. No SARIF input merge (`scan` is first-party only).
+**Consequences.** A rule change that breaks a fixture fails CI keylessly.
+
+### ADR-5 — Deterministic verdicts wired to exit codes (accepted)
+
+**Context.** aptu's verdict was decorative: `request_changes` still posted a review reading "Approved" (audit root cause 4). Furet v0.2 asked questions no consumer read.
+**Decision.** `risk_area` and `needs_human` are classified deterministically; each finding gets keep/drop/escalate; verdicts map to exit codes. Wording versioned (`WORDING_VERSION = 2`, supersedes v1); `--post` and unused questions cut (PRs #70–#71).
+**Consequences.** The gate, not posted prose, is the product; `furet.report/v1` is machine-consumable.
+
+### ADR-6 — Rejected alternatives (accepted)
+
+**Context.** Several aptu-era surfaces were candidates; each fails KISS or the audit evidence.
+**Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices.
+**Consequences.** No plugin registry, no provider abstraction, nothing hosted: a binary and an optional Action wrapper.
