@@ -30,6 +30,11 @@ const MAX_BYTES_PER_FILE: usize = 4 * 1024;
 /// Byte cap on redacted added-line content across the whole payload.
 const MAX_BYTES_TOTAL: usize = 32 * 1024;
 
+/// Version stamp for the question wording (SPEC §8.2). Bumped whenever the
+/// instruction text in `build_questions` changes; eval envelopes recorded
+/// against a wording version are replayed only against the same version.
+pub const WORDING_VERSION: u32 = 1;
+
 /// Cloudflare credentials for the decision layer.
 pub struct Credentials {
     pub token: String,
@@ -263,7 +268,10 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
             "truncated": diff_truncated,
         },
         "findings": findings_json,
-        "context": { "file_count": files.len(), "wording_version": 1 },
+        "context": {
+            "file_count": files.len(),
+            "wording_version": WORDING_VERSION,
+        },
     })
 }
 
@@ -755,7 +763,7 @@ mod tests {
     fn questions_envelope_stamps_wording_version_and_four_core_questions() {
         let questions = build_questions(&[]);
         let state = build_state(&[], &[]);
-        assert_eq!(state["context"]["wording_version"], 1);
+        assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
         assert!(
             questions.get("wording_version").is_none(),
             "extra keys in the questions map are rejected by the API with HTTP 422"

@@ -1,0 +1,27 @@
+{
+  "name": "needs-human",
+  "wording_version": 1,
+  "findings": [
+    {
+      "rule_id": "pay/idempotency-key",
+      "severity": "suggestion",
+      "confidence": "medium",
+      "file": "src/pay.rs",
+      "line": 7,
+      "message": "transfer path may double-charge on retry"
+    }
+  ],
+  "answers": {
+    "risk_area": {"type": "choice", "choice": "other", "confidence": 0.9},
+    "needs_human": {"type": "noul", "noul": 0.8},
+    "impact_severity": {"type": "score", "score": "degraded", "confidence": 0.9},
+    "blocker_confirm": {"type": "noul", "noul": 0.1},
+    "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
+  },
+  "expected": {
+    "verdict": "needs_human",
+    "post_gate": [
+      {"rule_id": "pay/idempotency-key", "severity": "suggestion"}
+    ]
+  }
+}

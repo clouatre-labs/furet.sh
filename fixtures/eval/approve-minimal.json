@@ -1,0 +1,27 @@
+{
+  "name": "approve-minimal",
+  "wording_version": 1,
+  "findings": [
+    {
+      "rule_id": "hygiene/oversize-file",
+      "severity": "info",
+      "confidence": "high",
+      "file": "src/generated.rs",
+      "line": 1,
+      "message": "file exceeds the size guideline"
+    }
+  ],
+  "answers": {
+    "risk_area": {"type": "choice", "choice": "none", "confidence": 0.9},
+    "needs_human": {"type": "noul", "noul": 0.1},
+    "impact_severity": {"type": "score", "score": "routine", "confidence": 0.9},
+    "blocker_confirm": {"type": "noul", "noul": 0.1},
+    "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
+  },
+  "expected": {
+    "verdict": "approve",
+    "post_gate": [
+      {"rule_id": "hygiene/oversize-file", "severity": "info"}
+    ]
+  }
+}

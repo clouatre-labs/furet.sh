@@ -33,3 +33,31 @@ itself does not live under the paths the rules apply to.
 
 The gate runs under plain `cargo test` with no network and no keys, so it is
 part of the existing CI.
+
+## `eval/` — decision-layer calibration corpus
+
+`eval/` holds recorded answer envelopes for the Layer 1 decision model,
+replayed by `tests/eval_replay.rs` to calibrate the gate thresholds
+(SPEC §8.3). Each file is one JSON envelope named after its case:
+
+- `name` — string, must match the filename.
+- `wording_version` — the question wording the answers were recorded
+  against (`decision::WORDING_VERSION`). The replay fails with a
+  re-record instruction when this does not match, so threshold tuning
+  never replays answers to different question wording.
+- `findings` — the Layer 0 findings the answers were recorded against,
+  each `{rule_id, severity, confidence, file, line, message}`.
+- `answers` — the exact `result.answers` shape consumed by
+  `decision::parse_answers` (the four core questions plus
+  `finding_<i>` per-finding choices).
+- `expected` — either `{verdict, post_gate}` (verdict is
+  `approve`/`request_changes`/`needs_human`; `post_gate` lists the
+  surviving findings as `{rule_id, severity}` after drops and
+  escalations) or `{error}` with a substring of the expected
+  `parse_answers` failure for malformed-envelope cases.
+
+All values are synthetic and strictly off the default thresholds
+(0.65 / 0.30 / 0.75). The replay pins `Policy::default()` explicitly so a
+local `furet.toml` cannot skew outcomes; nightly
+(`nightly.yml`) stamps `wording_version` on both decision-layer metrics
+JSONL lines so recorded runs group by question wording.

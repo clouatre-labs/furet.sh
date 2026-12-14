@@ -1,0 +1,27 @@
+{
+  "name": "finding-escalate",
+  "wording_version": 1,
+  "findings": [
+    {
+      "rule_id": "wf/cron-window",
+      "severity": "info",
+      "confidence": "medium",
+      "file": ".github/workflows/nightly.yml",
+      "line": 8,
+      "message": "cron schedule combines day-of-month and day-of-week"
+    }
+  ],
+  "answers": {
+    "risk_area": {"type": "choice", "choice": "ci", "confidence": 0.9},
+    "needs_human": {"type": "noul", "noul": 0.1},
+    "impact_severity": {"type": "score", "score": "degraded", "confidence": 0.9},
+    "blocker_confirm": {"type": "noul", "noul": 0.1},
+    "finding_0": {"type": "choice", "choice": "escalate", "confidence": 0.9}
+  },
+  "expected": {
+    "verdict": "approve",
+    "post_gate": [
+      {"rule_id": "wf/cron-window", "severity": "suggestion"}
+    ]
+  }
+}

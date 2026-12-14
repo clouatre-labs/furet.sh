@@ -56,12 +56,12 @@ jobs:
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ "$(git rev-list --count HEAD)" -gt 1 ]; then
             BASE="$(git rev-parse HEAD~1)"
             DECISION="$(./target/release/furet review --base "$BASE" --output json 2>&1 | tail -1 || true)"
-            printf '%s\n' "$DECISION" | jq -c --arg stamp "$STAMP" \
-              '{stamp: $stamp, layer: "decision", verdict_line: .}' \
+            printf '%s\n' "$DECISION" | jq -c --arg stamp "$STAMP" --argjson wv 1 \
+              '{stamp: $stamp, layer: "decision", wording_version: $wv, verdict_line: .}' \
               >> eval-metrics.jsonl || true
           else
-            jq -cn --arg stamp "$STAMP" \
-              '{stamp: $stamp, layer: "decision", status: "skipped (no credentials or shallow history)"} | tojson' \
+            jq -cn --arg stamp "$STAMP" --argjson wv 1 \
+              '{stamp: $stamp, layer: "decision", wording_version: $wv, status: "skipped (no credentials or shallow history)"} | tojson' \
               >> eval-metrics.jsonl
           fi
       - name: Upload metrics artifact
