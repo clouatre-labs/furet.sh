@@ -263,16 +263,16 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
             "truncated": diff_truncated,
         },
         "findings": findings_json,
-        "context": { "file_count": files.len() },
+        "context": { "file_count": files.len(), "wording_version": 1 },
     })
 }
 
 /// Build the core questions per SPEC §8.2. `blocker_confirm` references the
 /// Layer 0 findings by id so the model judges actual findings.
 ///
-/// The envelope (this top-level questions object) carries a
-/// `wording_version: 1` stamp: bump it whenever question instruction text
-/// changes, so recorded answers can be tied to the exact wording judged.
+/// The questions object contains ONLY question specs: the Clef API rejects
+/// any extra key with HTTP 422. The wording stamp therefore lives in the
+/// state (`context.wording_version`), set by `build_state`.
 pub fn build_questions(findings: &[Finding]) -> Value {
     let findings_list = if findings.is_empty() {
         "none".to_string()
@@ -284,7 +284,6 @@ pub fn build_questions(findings: &[Finding]) -> Value {
             .join("; ")
     };
     let mut questions = json!({
-        "wording_version": 1,
         "risk_area": {
             "type": "choice",
             "instructions": "Which risk area best describes this diff?",
@@ -755,7 +754,12 @@ mod tests {
     #[test]
     fn questions_envelope_stamps_wording_version_and_four_core_questions() {
         let questions = build_questions(&[]);
-        assert_eq!(questions["wording_version"], 1);
+        let state = build_state(&[], &[]);
+        assert_eq!(state["context"]["wording_version"], 1);
+        assert!(
+            questions.get("wording_version").is_none(),
+            "extra keys in the questions map are rejected by the API with HTTP 422"
+        );
         for key in [
             "money_paths",
             "idempotency_risk",
