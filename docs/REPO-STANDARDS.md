@@ -6,7 +6,7 @@ This document maps every repo-level CI and security artifact to its purpose and 
 
 - **Private repositories**: every job runs on the org self-hosted `oci-arm` runner. GitHub-hosted labels (`ubuntu-*`, `windows-*`, `macos-*`) are forbidden because hosted minutes are billed. Add new private repos to the `oci-arm-private` runner group.
 - **Public repositories**: every job runs on GitHub-hosted `ubuntu-26.04-arm`. Self-hosted runners are forbidden on public repos.
-- `ci.yml` and `aptu-*.yml` select the runner dynamically via `github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm'`, so derived repos pass CI on PR #1 regardless of visibility and never bill hosted minutes when private.
+- `ci.yml` selects the runner dynamically via `github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm'`, so derived repos pass CI on PR #1 regardless of visibility and never bill hosted minutes when private.
 - The `oci-arm` image is minimal: jobs install pinned tools via golden composite actions (`actions/setup-gh`, `actions/setup-chrome`) or setup actions, never on the host. `.github/actionlint.yaml` declares `oci-arm` for local `actionlint` runs.
 - Private repos that want stalled-runner alerts can add `.github/workflows/runner-watchdog.yml` calling the golden `runner-watchdog.yml` with `label: oci-arm`.
 
@@ -15,10 +15,8 @@ This document maps every repo-level CI and security artifact to its purpose and 
 | Artifact | Purpose | Source |
 |---|---|---|
 | `.github/workflows/ci.yml` | Required check `CI Result`; calls golden `lint-commits` and `security-lint` (TruffleHog, zizmor, REUSE, markdownlint, runner-policy via `actions/setup-gh`) | golden callers |
-| `.github/workflows/aptu-review.yml`, `aptu-triage.yml`, `aptu-scan-security.yml` | `repository_dispatch` callers of `aptu-github-app` (pinned to `main`, which uses `actions/setup-gh`) | app callers |
 | `.github/actionlint.yaml` | Declares `oci-arm` to `actionlint` | repo |
 | `.github/CODEOWNERS` | `@clouatre-labs/maintainers` on all paths; `@clouatre-labs/security-reviewers` on `.github/workflows/` | org standard |
-| `.github/aptu.yml`, `.github/instructions/pr-review.md` | aptu GitHub App config and PR review instructions | repo |
 | `REUSE.toml`, `LICENSES/Apache-2.0.txt` | REUSE 3.2 licensing for repo metadata; new source files carry SPDX headers | repo |
 | `renovate.json` | Single root Renovate config extending `local>clouatre-labs/.github//default` | org preset |
 | `.commitlintrc.yml`, `.markdownlint.jsonc` | Commitlint and markdownlint rules read by golden workflows | repo |
