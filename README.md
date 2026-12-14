@@ -1,6 +1,10 @@
 # furet.sh
 
-furet is a local-first deterministic code review CLI. Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds a single optional decision-model call later and is deliberately absent from the M0 skeleton.
+furet is a local-first deterministic code review CLI. Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds one optional decision-model call on top of those findings.
+
+## Layer 1 — decision model (optional)
+
+`furet review` makes a single Clef 2 call to Cloudflare Workers AI when both `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, asking typed questions (risk area, needs-human, impact severity, blocker confirmation) about the diff and Layer 0 findings. Missing keys, `--no-model`, or a failed/timed-out call (10 s, no retries) degrade to Layer 0 only — the report header states which layer saw what (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`). Verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3).
 
 ## Install
 

@@ -25,6 +25,16 @@ impl Severity {
             Severity::Issue => "issue",
         }
     }
+
+    /// One step more serious, capped at `issue` (used by decision-layer
+    /// escalation, SPEC §8).
+    pub fn next_up(self) -> Self {
+        match self {
+            Severity::Info => Severity::Suggestion,
+            Severity::Suggestion => Severity::Warning,
+            Severity::Warning | Severity::Issue => Severity::Issue,
+        }
+    }
 }
 
 impl fmt::Display for Severity {
