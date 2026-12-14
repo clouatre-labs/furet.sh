@@ -1,3 +1,4 @@
 [
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.rs" }
+  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.rs" },
+  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.ts" }
 ]

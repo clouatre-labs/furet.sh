@@ -46,6 +46,10 @@ static CAST_FALLBACK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bas\s+\w+.*unwrap_or\b|unwrap_or\b.*\bas\s+\w+").expect("valid regex")
 });
 
+/// Nullish-coalescing default combined with a permissive cast on one line.
+static NULLISH_CAST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\?\?.*\bas\s+\w+|\bas\s+\w+.*\?\?").expect("valid regex"));
+
 /// Unknown arm mapped to an enabled/live/true state (single-line forms).
 static UNKNOWN_PERMISSIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"_\s*=>\s*true\b|default\s*:[^;]*return\s+true\b|\belse\s*\{?\s*return\s+true\b")
@@ -82,14 +86,19 @@ impl Rule for FailOpenCast {
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (i, line) in content.lines().enumerate() {
-            if !PARSE_CALL.is_match(line) {
-                continue;
-            }
-            let kind = if SILENT_DEFAULT.is_match(line) {
-                // The default value's safety is unknowable; state that.
-                Some("a silent default (the default is not proven safe for this input)")
-            } else if CAST_FALLBACK.is_match(line) {
-                Some("a permissive cast fallback (the default is unchecked)")
+            let kind = if PARSE_CALL.is_match(line) {
+                if SILENT_DEFAULT.is_match(line) {
+                    // The default value's safety is unknowable; state that.
+                    Some("a silent default (the default is not proven safe for this input)")
+                } else if CAST_FALLBACK.is_match(line) {
+                    Some("a permissive cast fallback (the default is unchecked)")
+                } else {
+                    None
+                }
+            } else if NULLISH_CAST.is_match(line) {
+                Some(
+                    "an unchecked nullish default cast (the `??` default is not proven safe for this input)",
+                )
             } else {
                 None
             };
