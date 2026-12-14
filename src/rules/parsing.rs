@@ -50,7 +50,9 @@ static CAST_FALLBACK: LazyLock<Regex> = LazyLock::new(|| {
 static NULLISH_CAST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\?\?.*\bas\s+\w+|\bas\s+\w+.*\?\?").expect("valid regex"));
 
-/// Unknown arm mapped to an enabled/live/true state (single-line forms).
+/// Message for an unchecked `??` default combined with a permissive cast.
+const NULLISH_CAST_MSG: &str =
+    "an unchecked nullish default cast (the `??` default is not proven safe for this input)";
 static UNKNOWN_PERMISSIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"_\s*=>\s*true\b|default\s*:[^;]*return\s+true\b|\belse\s*\{?\s*return\s+true\b")
         .expect("valid regex")
@@ -92,13 +94,13 @@ impl Rule for FailOpenCast {
                     Some("a silent default (the default is not proven safe for this input)")
                 } else if CAST_FALLBACK.is_match(line) {
                     Some("a permissive cast fallback (the default is unchecked)")
+                } else if NULLISH_CAST.is_match(line) {
+                    Some(NULLISH_CAST_MSG)
                 } else {
                     None
                 }
             } else if NULLISH_CAST.is_match(line) {
-                Some(
-                    "an unchecked nullish default cast (the `??` default is not proven safe for this input)",
-                )
+                Some(NULLISH_CAST_MSG)
             } else {
                 None
             };
