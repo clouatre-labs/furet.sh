@@ -28,6 +28,19 @@ git checkout -b feat/short-description origin/main
 - Required checks on `main`: `DCO` (org) and `CI Result` (aggregates `lint-commits`, golden `security-lint` including REUSE, and project jobs).
 - PRs squash-merge only; source branches are deleted automatically after merge.
 
+## Releases
+
+1. Bump `version` in `Cargo.toml` (and refresh `Cargo.lock`) via a normal PR and wait until it is merged on `main`.
+2. Sync local `main` to `origin/main` (`git fetch -p && git checkout main && git reset --hard origin/main`).
+3. Verify `Cargo.toml` matches the target version (`grep '^version = "X.Y.Z"' Cargo.toml`) before pushing a signed tag:
+
+```bash
+git tag -s vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+Pushed tags are immutable; never delete or re-tag one. If a release workflow fails on a tag, fix on `main`, bump to the next patch version, merge, and tag the new version.
+
 ## Policies
 
 [AI_POLICY.md](AI_POLICY.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md) · [docs/REPO-STANDARDS.md](docs/REPO-STANDARDS.md)
