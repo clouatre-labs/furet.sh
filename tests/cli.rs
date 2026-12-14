@@ -110,3 +110,93 @@ fn scan_exit_code_one_when_fail_on_severity_present() {
     // Assert: exit 1.
     assert_eq!(out.status.code(), Some(1));
 }
+
+/// Create a temp git repo with a `main` branch (one clean commit) and a
+/// `feat` branch carrying one committed secret file. Returns the repo dir.
+fn git_repo_with_branch_secret() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "furet-test-repo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(".no-hooks")).expect("create repo dir");
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    for args in [
+        ["init", "-b", "main"].as_slice(),
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["config", "core.hookspath", ".no-hooks"],
+        &["add", "-A"],
+        &["commit", "--no-gpg-sign", "-m", "base", "--allow-empty"],
+        &["checkout", "-b", "feat"],
+    ] {
+        assert!(git(args).status.success(), "git {args:?} failed");
+    }
+    fs::write(
+        dir.join("secret.py"),
+        "api_key = \"0123456789abcdef0123456789abcdef\"\n",
+    )
+    .expect("write secret");
+    assert!(git(&["add", "-A"]).status.success());
+    assert!(
+        git(&["commit", "--no-gpg-sign", "-m", "feat", "--allow-empty"])
+            .status
+            .success()
+    );
+    dir
+}
+
+#[test]
+fn review_base_alone_diffs_base_dot_dot_dot_head() {
+    // Arrange: repo on `feat` with a committed secret; working tree clean.
+    let dir = git_repo_with_branch_secret();
+    // Act: README-style invocation, no positional reference.
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: the committed branch change is reviewed and fails the gate.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_base_equal_head_yields_clean_exit_zero() {
+    // Arrange: repo on `feat`; explicit empty range via base == reference.
+    let dir = git_repo_with_branch_secret();
+    // Act: review feat against itself.
+    let out = bin()
+        .args(["review", "--base", "feat", "feat", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: empty range is clean, not an error.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("0 finding(s)"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}

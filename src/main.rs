@@ -32,7 +32,7 @@ enum Command {
     Review {
         /// Optional ref to review; defaults to the working tree.
         reference: Option<String>,
-        /// Base ref to diff against.
+        /// Base ref to diff against; alone, diffs base...HEAD (PR-style).
         #[arg(long)]
         base: Option<String>,
         /// Review staged changes instead of the working tree.
@@ -189,6 +189,13 @@ fn review(
         DiffTarget::Range {
             base: b,
             reference: r,
+        }
+    } else if let Some(b) = base.clone() {
+        // `--base <b>` alone reviews the branch against its merge base
+        // with HEAD: the three-dot PR diff the README documents.
+        DiffTarget::Range {
+            base: b,
+            reference: "HEAD".to_string(),
         }
     } else {
         DiffTarget::WorkingTree

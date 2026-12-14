@@ -172,7 +172,7 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 
 ```text
 furet review [REF]         Find defects in the diff between <ref> (default: merge-base with default branch) and the working tree
-  --base <REF>             Override base ref
+  --base <REF>             Base ref; alone, diffs REF...HEAD (PR-style); with REF, diffs REF...REF
   --staged                 Review only staged changes
   --fail-on <SEV,...>      Exit 1 when findings at these severities exist (default: issue)
   --output text|json|sarif Output format (default: text)
