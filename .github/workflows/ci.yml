@@ -33,9 +33,7 @@ jobs:
     with:
       label: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
 
-  # Self-scan (SPEC §11/§12): run furet over this repository and upload the
-  # SARIF as a workflow artifact (Code Scanning upload needs permissions this
-  # repo does not grant). Artifacts are pinned to full commit SHAs.
+  # Self-scan (SPEC §11/§12): run furet over this repository.
   furet-scan:
     name: Furet Scan
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
@@ -55,12 +53,6 @@ jobs:
         run: cargo build --release
       - name: Self-scan
         run: ./target/release/furet scan --fail-on issue --exclude fixtures --sarif-output furet.sarif .
-      - name: Upload SARIF artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: furet-sarif
-          path: furet.sarif
-          if-no-files-found: error
 
   changes:
     name: Path Filter
@@ -115,6 +107,14 @@ jobs:
         run: cargo clippy --profile ci -- -D warnings
       - name: Run tests
         run: cargo test
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny
+      - name: Check advisories
+        run: cargo deny check advisories
+      - name: Publish dry-run
+        run: cargo publish --dry-run
 
   # Single required aggregate check: add language jobs (build, test, lint) to
   # `needs` as the codebase grows.

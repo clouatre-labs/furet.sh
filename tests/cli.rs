@@ -80,6 +80,7 @@ fn rules_list_includes_all_rules_with_severity_and_override() {
         "wf/missing-permission",
         "wf/pull-request-target",
         "wf/cron-window",
+        "wf/env-mismatch",
         "sec/hardcoded-secret",
         "parse/fail-open-cast",
         "parse/unknown-to-permissive",
@@ -198,5 +199,68 @@ fn review_base_equal_head_yields_clean_exit_zero() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("0 finding(s)"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_output_json_is_valid_json_without_prefix_or_suffix() {
+    // Arrange: repo on `feat` with a committed secret.
+    let dir = git_repo_with_branch_secret();
+    // Act: review with --output json.
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --output json");
+    // Assert: exit 1, stdout parses cleanly as JSON with gate metadata and no extra lines.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    assert_eq!(parsed["schema"], "furet.report/v1");
+    assert_eq!(parsed["layer"], "deterministic");
+    assert_eq!(parsed["verdict"], "approve");
+    assert!(parsed.get("needs_human").is_none());
+    assert_eq!(parsed["summary"]["total"], 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_output_sarif_is_valid_json_without_prefix_or_suffix() {
+    // Arrange: repo on `feat` with a committed secret.
+    let dir = git_repo_with_branch_secret();
+    // Act: review with --output sarif.
+    let out = bin()
+        .args([
+            "review",
+            "--base",
+            "main",
+            "--no-model",
+            "--output",
+            "sarif",
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --output sarif");
+    // Assert: exit 1, stdout parses cleanly as SARIF JSON with no extra lines.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid SARIF: {e}\n{stdout}"));
+    assert_eq!(parsed["version"], "2.1.0");
+    assert_eq!(
+        parsed["runs"][0]["results"][0]["ruleId"],
+        "sec/hardcoded-secret"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
