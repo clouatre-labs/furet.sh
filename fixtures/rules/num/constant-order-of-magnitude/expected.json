@@ -1,0 +1,3 @@
+[
+  { "rule_id": "num/constant-order-of-magnitude", "severity": "warning", "file": "positive.sol" }
+]

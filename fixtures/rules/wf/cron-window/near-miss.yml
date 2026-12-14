@@ -1,0 +1,9 @@
+name: near-miss
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+jobs:
+  interval:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make report

@@ -4,6 +4,10 @@
 //! Rule contract and registry.
 
 pub mod hygiene;
+pub mod numeric;
+pub mod parsing;
+pub mod secrets;
+pub mod workflow;
 
 use crate::findings::Finding;
 
@@ -33,5 +37,13 @@ pub fn registry() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(hygiene::OversizeFile),
         Box::new(hygiene::GeneratedFile),
+        Box::new(workflow::MissingPermission),
+        Box::new(workflow::PullRequestTarget),
+        Box::new(workflow::CronWindow),
+        Box::new(secrets::HardcodedSecret),
+        Box::new(parsing::FailOpenCast),
+        Box::new(parsing::UnknownToPermissive),
+        Box::new(numeric::PercentBounds),
+        Box::new(numeric::ConstantOrderOfMagnitude),
     ]
 }

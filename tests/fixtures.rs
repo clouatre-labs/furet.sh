@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
+
+//! Fixture harness: the Layer 0 gate. Walks `fixtures/rules/` and asserts
+//! that each rule's findings match the per-directory `expected.json`.
+//!
+//! Layout (see fixtures/README.md):
+//! - `positive.*` — must fire
+//! - `negative.*` — must not fire
+//! - `near-miss.*` — anti-fixture, must not fire
+//!
+//! Rules are pure functions, so the harness runs `check()` directly over the
+//! fixture files; path applicability is asserted separately below (the
+//! fixture tree does not live under the paths rules apply to).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use furet_cli::rules::registry;
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+struct Expected {
+    rule_id: String,
+    severity: String,
+    file: String,
+}
+
+fn fixture_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut families: Vec<PathBuf> = fs::read_dir(root)
+        .expect("read fixtures/rules")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    families.sort();
+    for family in families {
+        let mut rules: Vec<PathBuf> = fs::read_dir(&family)
+            .expect("read family dir")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        rules.sort();
+        dirs.extend(rules);
+    }
+    dirs
+}
+
+#[test]
+fn every_fixture_dir_matches_expected_findings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/rules");
+    let rules = registry();
+    let dirs = fixture_dirs(&root);
+    assert!(!dirs.is_empty(), "no fixture directories found");
+
+    for dir in dirs {
+        let rel = dir
+            .strip_prefix(&root)
+            .expect("fixture dir under root")
+            .to_string_lossy()
+            .to_string();
+        let rule_id = rel.replace('\\', "/");
+        let rule = rules
+            .iter()
+            .find(|r| r.meta().id == rule_id)
+            .unwrap_or_else(|| panic!("rule {rule_id} not registered"));
+
+        let expected: Vec<Expected> = serde_json::from_str(
+            &fs::read_to_string(dir.join("expected.json"))
+                .unwrap_or_else(|e| panic!("{rule_id}: read expected.json: {e}")),
+        )
+        .unwrap_or_else(|e| panic!("{rule_id}: parse expected.json: {e}"));
+
+        let mut actual = Vec::new();
+        let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
+            .expect("read fixture dir")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.file_name() != Some(std::ffi::OsStr::new("expected.json")))
+            .collect();
+        entries.sort();
+        for file in entries {
+            let name = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("utf8 file name")
+                .to_string();
+            let content = fs::read_to_string(&file).expect("utf8 fixture");
+            for f in rule.check(&name, &content) {
+                actual.push((f.rule_id, f.severity.as_str().to_string(), name.clone()));
+            }
+        }
+        let expected_tuples: Vec<(String, String, String)> = expected
+            .into_iter()
+            .map(|e| (e.rule_id, e.severity, e.file))
+            .collect();
+        assert_eq!(
+            actual, expected_tuples,
+            "fixture mismatch for rule {rule_id}"
+        );
+    }
+}
+
+#[test]
+fn registry_covers_every_fixture_rule() {
+    // Arrange: the fixture tree and the registry.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/rules");
+    let rules = registry();
+    // Act: count fixture rule dirs and registered rules.
+    let fixture_count = fixture_dirs(&root).len();
+    // Assert: one registered rule per fixture dir (hygiene rules are
+    // covered end-to-end by fixtures/scan and tests/cli.rs).
+    assert_eq!(fixture_count, 8, "expected 8 fixture dirs");
+    for dir in fixture_dirs(&root) {
+        let rule_id = dir
+            .strip_prefix(&root)
+            .expect("under root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        assert!(
+            rules.iter().any(|r| r.meta().id == rule_id),
+            "fixture rule {rule_id} missing from registry"
+        );
+    }
+}
+
+#[test]
+fn path_applicability_matches_spec() {
+    let rules = registry();
+    let applies = |id: &str, path: &str| -> bool {
+        rules
+            .iter()
+            .find(|r| r.meta().id == id)
+            .expect("rule registered")
+            .applies(path)
+    };
+
+    // Workflow rules: only .github/workflows YAML.
+    assert!(applies("wf/missing-permission", ".github/workflows/ci.yml"));
+    assert!(applies("wf/cron-window", ".github/workflows/nightly.yaml"));
+    assert!(!applies("wf/cron-window", "src/lib.rs"));
+    assert!(!applies("wf/pull-request-target", "docs/workflows.yml"));
+
+    // Secrets rule: any path except tests/ and fixtures/ trees.
+    assert!(applies("sec/hardcoded-secret", "src/main.rs"));
+    assert!(!applies("sec/hardcoded-secret", "tests/cli.rs"));
+    assert!(!applies("sec/hardcoded-secret", "fixtures/scan/app.js"));
+
+    // Parsing rules: source extensions only.
+    assert!(applies("parse/fail-open-cast", "src/lib.rs"));
+    assert!(applies("parse/unknown-to-permissive", "app/index.mjs"));
+    assert!(applies("parse/fail-open-cast", "app/index.cts"));
+    assert!(!applies("parse/fail-open-cast", "README.md"));
+
+    // Numeric rules: source extensions including Solidity.
+    assert!(applies("num/percent-bounds", "contracts/Token.sol"));
+    assert!(applies("num/constant-order-of-magnitude", "src/math.ts"));
+    assert!(!applies("num/percent-bounds", "docs/spec.md"));
+}

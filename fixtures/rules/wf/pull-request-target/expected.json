@@ -1,0 +1,3 @@
+[
+  { "rule_id": "wf/pull-request-target", "severity": "issue", "file": "positive.yml" }
+]

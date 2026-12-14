@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
+
+//! Numeric sanity rules: percent/bps bounds and order-of-magnitude smells.
+
+use super::{Rule, RuleMeta};
+use crate::findings::{Confidence, Finding, Origin, Severity};
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// Extensions this family applies to.
+fn applies_numeric(path: &str) -> bool {
+    [".rs", ".ts", ".js", ".sol"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
+    Finding {
+        rule_id: meta.id.to_string(),
+        severity: meta.severity,
+        confidence: meta.confidence,
+        file: path.to_string(),
+        line,
+        message,
+        remediation: "check the units and bounds of the constant; see the linked authority"
+            .to_string(),
+        authority: meta.authority.to_string(),
+        origin: Origin::Rule,
+    }
+}
+
+/// `identifier = 12345` style assignments (also `:=` and Go `:=`).
+static ASSIGNMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\w+)\s*=\s*(-?\d[\d_]*)").expect("valid regex"));
+
+/// Integer literals with `_` separators allowed; `\b` keeps hex `0x…` out
+/// (no word boundary between `x` and the first digit).
+static INT_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(\d[\d_]*)\b").expect("valid regex"));
+
+/// Identifiers hinting at a percentage context (basis points, percent, rate).
+fn is_percent_context(identifier: &str) -> bool {
+    let id = identifier.to_lowercase();
+    id.contains("bps") || id.contains("percent") || id.contains("pct") || id.contains("rate")
+}
+
+/// Identifiers hinting at wei/decimals/token-supply contexts.
+static TOKEN_CONTEXT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(wei|gwei|decimals|eth|ether)\b").expect("valid regex"));
+
+/// Comment lines never provide token context (mentions in prose are noise).
+fn is_comment(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("//") || t.starts_with('#')
+}
+
+const BPS_MAX: i64 = 10_000;
+const PERCENT_MAX: i64 = 100;
+const HUGE: i64 = 1_000_000_000_000_000;
+const TINY: i64 = 1_000_000;
+
+/// Lines of context (before and after) scanned for token/wei identifiers.
+const MAGNITUDE_WINDOW: usize = 3;
+
+/// Flag percent/bps assignments outside their valid bounds.
+pub struct PercentBounds;
+
+impl Rule for PercentBounds {
+    fn meta(&self) -> &RuleMeta {
+        static META: RuleMeta = RuleMeta {
+            id: "num/percent-bounds",
+            severity: Severity::Issue,
+            confidence: Confidence::Certain,
+            description: "Percent/bps/rate value outside its valid bounds",
+            authority: "https://furet.sh/rules/num/percent-bounds",
+        };
+        &META
+    }
+
+    fn applies(&self, path: &str) -> bool {
+        applies_numeric(path)
+    }
+
+    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        for (i, line) in content.lines().enumerate() {
+            for cap in ASSIGNMENT.captures_iter(line) {
+                let id = cap.get(1).expect("group 1").as_str();
+                let raw = cap.get(2).expect("group 2").as_str();
+                let value: i64 = raw.replace('_', "").parse().expect("digits parse to i64");
+                let lower = id.to_lowercase();
+                if !is_percent_context(id) {
+                    continue;
+                }
+                let problem = if lower.contains("bps") && value > BPS_MAX {
+                    Some(format!(
+                        "{value} bps exceeds the {BPS_MAX} bps (= 100%) maximum"
+                    ))
+                } else if (lower.contains("percent") || lower.contains("pct"))
+                    && value > PERCENT_MAX
+                {
+                    Some(format!(
+                        "{value} percent exceeds the {PERCENT_MAX}% maximum"
+                    ))
+                } else if value < 0 {
+                    Some(format!("{id} is assigned a negative rate value ({value})"))
+                } else {
+                    None
+                };
+                if let Some(msg) = problem {
+                    findings.push(finding(
+                        self.meta(),
+                        path,
+                        (i + 1) as u32,
+                        format!("percent/bps variable `{id}` out of bounds: {msg}"),
+                    ));
+                }
+            }
+        }
+        findings
+    }
+}
+
+/// Flag integer literals far from expected wei/decimals magnitudes.
+pub struct ConstantOrderOfMagnitude;
+
+impl Rule for ConstantOrderOfMagnitude {
+    fn meta(&self) -> &RuleMeta {
+        static META: RuleMeta = RuleMeta {
+            id: "num/constant-order-of-magnitude",
+            severity: Severity::Warning,
+            confidence: Confidence::Medium,
+            description: "Integer literal near wei/decimals context has a suspicious magnitude",
+            authority: "https://furet.sh/rules/num/constant-order-of-magnitude",
+        };
+        &META
+    }
+
+    fn applies(&self, path: &str) -> bool {
+        applies_numeric(path)
+    }
+
+    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+        let lines: Vec<&str> = content.lines().collect();
+        let mut findings = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            // Lines that themselves name the token context (e.g. `decimals =
+            // 18`) are context, not suspects; comments and such lines are
+            // skipped to avoid noise.
+            if is_comment(line) || TOKEN_CONTEXT.is_match(line) {
+                continue;
+            }
+            let context: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .skip(i.saturating_sub(MAGNITUDE_WINDOW))
+                .take(2 * MAGNITUDE_WINDOW + 1)
+                .filter_map(|(j, l)| {
+                    if !is_comment(l) && TOKEN_CONTEXT.is_match(l) {
+                        Some(j)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if context.is_empty() {
+                continue;
+            }
+            for cap in INT_LITERAL.captures_iter(line) {
+                let whole = cap.get(0).expect("match 0 exists");
+                // Skip float fragments (`1.5` — do not flag the `5`).
+                let start = whole.start();
+                if start > 0 && line.as_bytes()[start - 1] == b'.' {
+                    continue;
+                }
+                let value: i64 = cap
+                    .get(1)
+                    .expect("group 1")
+                    .as_str()
+                    .replace('_', "")
+                    .parse()
+                    .expect("digits parse to i64");
+                if value >= HUGE || (value > 0 && value <= TINY) {
+                    findings.push(finding(
+                        self.meta(),
+                        path,
+                        (i + 1) as u32,
+                        format!(
+                            "integer literal {value} sits near a wei/decimals/token-supply context; advisory only — verify the order of magnitude (10^15 to 10^18 is typical for token-precision constants)"
+                        ),
+                    ));
+                }
+            }
+        }
+        findings
+    }
+}

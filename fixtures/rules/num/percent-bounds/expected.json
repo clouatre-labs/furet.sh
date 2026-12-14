@@ -1,0 +1,3 @@
+[
+  { "rule_id": "num/percent-bounds", "severity": "issue", "file": "positive.rs" }
+]

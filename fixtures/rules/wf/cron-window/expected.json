@@ -1,0 +1,3 @@
+[
+  { "rule_id": "wf/cron-window", "severity": "warning", "file": "positive.yml" }
+]

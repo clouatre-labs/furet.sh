@@ -67,6 +67,34 @@ fn scan_empty_dir_exits_zero_with_zero_findings() {
 }
 
 #[test]
+fn rules_list_includes_all_rules_with_severity_and_override() {
+    // Arrange: the binary.
+    // Act: list rules.
+    let out = bin().args(["rules", "list"]).output().expect("run furet");
+    // Assert: exit 0; output covers every rule family, severity, override status.
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for id in [
+        "hygiene/oversize-file",
+        "hygiene/generated-file",
+        "wf/missing-permission",
+        "wf/pull-request-target",
+        "wf/cron-window",
+        "sec/hardcoded-secret",
+        "parse/fail-open-cast",
+        "parse/unknown-to-permissive",
+        "num/percent-bounds",
+        "num/constant-order-of-magnitude",
+    ] {
+        assert!(stdout.contains(id), "rules list missing {id}");
+    }
+    assert!(stdout.contains("severity: issue"));
+    assert!(stdout.contains("severity: warning"));
+    assert!(stdout.contains("override: explicit policy override required to disable"));
+    assert!(stdout.contains("override: disallowable via policy"));
+}
+
+#[test]
 fn scan_exit_code_one_when_fail_on_severity_present() {
     // Arrange: fixture tree containing a Suggestion (oversize-file).
     // Act: scan with --fail-on suggestion.
