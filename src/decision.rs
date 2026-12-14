@@ -320,13 +320,25 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
     let severity_answer = answers
         .get("impact_severity")
         .ok_or_else(|| anyhow::anyhow!("missing impact_severity answer"))?;
-    let severity_level = severity_answer
-        .get("score")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("impact_severity answer missing score level"))?;
+    let severity_level = match severity_answer.get("score") {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => {
+            let idx = v
+                .as_f64()
+                .ok_or_else(|| anyhow::anyhow!("impact_severity answer missing score level"))?;
+            const CRITERIA: [ImpactSeverity; 3] = [
+                ImpactSeverity::Routine,
+                ImpactSeverity::Degraded,
+                ImpactSeverity::Severe,
+            ];
+            let idx = (idx.round() as usize).min(2);
+            CRITERIA[idx].as_str().to_string()
+        }
+        None => anyhow::bail!("impact_severity answer missing score level"),
+    };
     let impact_severity = (
-        ImpactSeverity::parse(severity_level)?,
-        answer_probability(severity_answer, severity_level).unwrap_or(1.0),
+        ImpactSeverity::parse(&severity_level)?,
+        answer_probability(severity_answer, &severity_level).unwrap_or(1.0),
     );
 
     let blocker_confirm = answers
@@ -449,6 +461,38 @@ mod tests {
         let parsed = parse_answers(&answers).unwrap();
         assert_eq!(parsed.risk_area, (RiskArea::Auth, 0.7));
         assert_eq!(parsed.impact_severity, (ImpactSeverity::Routine, 1.0));
+    }
+
+    #[test]
+    fn parses_numeric_score_envelope() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "money", "confidence": 0.94},
+                "needs_human": {"type": "noul", "noul": 0.88},
+                "impact_severity": {"type": "score", "score": 2.906, "legend": {},
+                                    "probabilities": {"0": 0.0107, "1": 0.019, "2": 0.9463},
+                                    "confidence": 0.8622},
+                "blocker_confirm": {"type": "noul", "noul": 0.12}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.impact_severity, (ImpactSeverity::Severe, 0.8622));
+    }
+
+    #[test]
+    fn numeric_score_out_of_range_clamps_to_severe() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": 9.9},
+                "blocker_confirm": {"type": "noul", "noul": 0.0}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.impact_severity, (ImpactSeverity::Severe, 1.0));
     }
 
     #[test]
