@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
+
+//! `furet` CLI entry point.
+
+use clap::{Parser, Subcommand, ValueEnum};
+use furet_cli::diff::{DiffTarget, changed_files};
+use furet_cli::findings::{Finding, Severity};
+use furet_cli::policy::Policy;
+use furet_cli::report::Report;
+use furet_cli::rules::registry;
+use furet_cli::scan::ScanOptions;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "furet",
+    version,
+    about = "Local-first deterministic code review CLI",
+    after_help = "Exit codes: 0 = clean, 1 = findings at/above fail-on, 2 = usage or environment error"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Review a git diff (Layer 0 rules; decision model comes later).
+    Review {
+        /// Optional ref to review; defaults to the working tree.
+        reference: Option<String>,
+        /// Base ref to diff against.
+        #[arg(long)]
+        base: Option<String>,
+        /// Review staged changes instead of the working tree.
+        #[arg(long, default_value_t = false)]
+        staged: bool,
+        /// Lowest severity that fails the run.
+        #[arg(long, value_enum, default_value = "issue")]
+        fail_on: SeverityArg,
+        /// Output format.
+        #[arg(long, value_enum, default_value = "text")]
+        output: OutputFormat,
+        /// Skip the decision-model call (Layer 1, not yet implemented).
+        #[arg(long, default_value_t = false)]
+        no_model: bool,
+        /// Path to a policy file (furet.toml); parsing is a stub in M0.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+    },
+    /// Scan a file tree with deterministic rules.
+    Scan {
+        /// Directory to scan; defaults to the current directory.
+        path: Option<PathBuf>,
+        /// Lowest severity that fails the run.
+        #[arg(long, value_enum)]
+        fail_on: Option<SeverityArg>,
+        /// Exclude paths whose component or suffix matches (repeatable).
+        #[arg(long = "exclude")]
+        excludes: Vec<String>,
+        /// Write a SARIF 2.1.0 report to this file.
+        #[arg(long)]
+        sarif_output: Option<PathBuf>,
+    },
+    /// Inspect or validate the review policy.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
+    },
+    /// List registered rules.
+    Rules {
+        #[command(subcommand)]
+        command: RulesCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PolicyCommand {
+    /// Print the effective policy configuration.
+    Validate {
+        /// Path to a policy file; errors politely if missing.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RulesCommand {
+    /// List all registered rules with metadata.
+    List,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SeverityArg {
+    Info,
+    Suggestion,
+    Warning,
+    Issue,
+}
+
+impl From<SeverityArg> for Severity {
+    fn from(s: SeverityArg) -> Self {
+        match s {
+            SeverityArg::Info => Severity::Info,
+            SeverityArg::Suggestion => Severity::Suggestion,
+            SeverityArg::Warning => Severity::Warning,
+            SeverityArg::Issue => Severity::Issue,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    Text,
+    Json,
+    Sarif,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        std::result::Result::Ok(code) => ExitCode::from(code),
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(cli: Cli) -> anyhow::Result<u8> {
+    match cli.command {
+        Command::Review {
+            reference,
+            base,
+            staged,
+            fail_on,
+            output,
+            no_model,
+            policy,
+        } => review(reference, base, staged, fail_on, output, no_model, policy),
+        Command::Scan {
+            path,
+            fail_on,
+            excludes,
+            sarif_output,
+        } => scan(path, fail_on, excludes, sarif_output),
+        Command::Policy { command } => match command {
+            PolicyCommand::Validate { policy } => policy_validate(policy),
+        },
+        Command::Rules { command } => match command {
+            RulesCommand::List => rules_list(),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn review(
+    reference: Option<String>,
+    base: Option<String>,
+    staged: bool,
+    fail_on: SeverityArg,
+    output: OutputFormat,
+    no_model: bool,
+    policy_path: Option<PathBuf>,
+) -> anyhow::Result<u8> {
+    let (policy, notes) = Policy::load(policy_path.as_deref())?;
+    for note in notes {
+        eprintln!("{note}");
+    }
+    if !no_model {
+        eprintln!(
+            "note: decision model (Layer 1) is not yet implemented; running Layer 0 rules only"
+        );
+    }
+
+    let target = if staged {
+        DiffTarget::Staged
+    } else if let (Some(b), Some(r)) = (base.clone(), reference.clone()) {
+        DiffTarget::Range {
+            base: b,
+            reference: r,
+        }
+    } else {
+        DiffTarget::WorkingTree
+    };
+    let files = changed_files(Path::new("."), &target)?;
+
+    // M0: apply path-applicability rules to changed paths.
+    let rules = registry();
+    let mut findings: Vec<Finding> = Vec::new();
+    for f in &files {
+        for r in rules.iter().filter(|r| r.applies(&f.path)) {
+            findings.extend(r.check(&f.path, ""));
+        }
+    }
+
+    let report = Report::new(findings);
+    match output {
+        OutputFormat::Text => print!("{}", report.render_text()),
+        OutputFormat::Json => println!("{}", report.render_json()?),
+        OutputFormat::Sarif => println!("{}", report.render_sarif()?),
+    }
+    let fail_threshold: Severity = fail_on.into();
+    if report
+        .findings
+        .iter()
+        .any(|f| f.severity >= fail_threshold.max(policy.fail_on))
+    {
+        return Ok(1);
+    }
+    Ok(0)
+}
+
+fn scan(
+    path: Option<PathBuf>,
+    fail_on: Option<SeverityArg>,
+    excludes: Vec<String>,
+    sarif_output: Option<PathBuf>,
+) -> anyhow::Result<u8> {
+    let (policy, _notes) = Policy::load(None)?;
+    let opts = ScanOptions {
+        root: path.unwrap_or_else(|| PathBuf::from(".")),
+        fail_on: fail_on.map(Severity::from),
+        excludes,
+        sarif_output,
+    };
+    furet_cli::scan::run(&opts, &policy).map(|c| c as u8)
+}
+
+fn policy_validate(policy_path: Option<PathBuf>) -> anyhow::Result<u8> {
+    let (policy, notes) = Policy::load(policy_path.as_deref())?;
+    for note in notes {
+        eprintln!("{note}");
+    }
+    println!("{}", serde_json::to_string_pretty(&policy)?);
+    Ok(0)
+}
+
+fn rules_list() -> anyhow::Result<u8> {
+    for rule in registry() {
+        let m = rule.meta();
+        let confidence = serde_json::to_value(m.confidence)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        println!(
+            "{}\n  severity: {}\n  confidence: {}\n  {}\n  authority: {}",
+            m.id, m.severity, confidence, m.description, m.authority,
+        );
+    }
+    Ok(0)
+}

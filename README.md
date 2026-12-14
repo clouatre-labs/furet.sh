@@ -1,4 +1,12 @@
-# {{REPO_NAME}}
+# furet.sh
+
+furet is a local-first deterministic code review CLI. Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds a single optional decision-model call later and is deliberately absent from the M0 skeleton.
+
+## Install
+
+Placeholder — publish to crates.io as `furet-cli` in a later milestone.
+
+## What this template provides
 
 Code repository template for software and tooling projects under `clouatre-labs`: golden CI and security workflows, REUSE compliance, Renovate, aptu automation, and AI agent scaffolding. Works out of the box for both public (`ubuntu-26.04-arm`) and private (`oci-arm`) repositories.
 
