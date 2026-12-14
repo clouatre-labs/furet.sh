@@ -14,12 +14,15 @@ pub struct ChangedFile {
     pub hunks: Vec<Hunk>,
 }
 
-/// One `@@` hunk with line-count tallies.
+/// One `@@` hunk with line-count tallies and the retained added lines.
 #[derive(Debug, Clone)]
 pub struct Hunk {
     pub header: String,
     pub added: usize,
     pub removed: usize,
+    /// Added-line text with the diff prefix stripped (redacted and
+    /// byte-capped before any payload leaves the process).
+    pub added_lines: Vec<String>,
 }
 
 /// Which changes to diff.
@@ -87,6 +90,7 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
                     header: line.to_string(),
                     added: 0,
                     removed: 0,
+                    added_lines: Vec::new(),
                 });
             }
             in_hunk = true;
@@ -97,8 +101,9 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
             let Some(hunk) = file.hunks.last_mut() else {
                 continue;
             };
-            if line.starts_with('+') {
+            if let Some(added) = line.strip_prefix('+') {
                 hunk.added += 1;
+                hunk.added_lines.push(added.to_string());
             } else if line.starts_with('-') {
                 hunk.removed += 1;
             }
@@ -132,5 +137,28 @@ pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option
             }
             String::from_utf8(output.stdout).ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_unified_diff_retains_added_lines_with_prefix_stripped() {
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n\
++++ b/src/a.rs\n\
+@@ -1,3 +1,4 @@\n\
+ context\n\
+-old line\n\
++let x = 1;\n\
++let y = 2;\n\
+ more context\n";
+        let files = parse_unified_diff(diff);
+        assert_eq!(files.len(), 1);
+        let hunk = &files[0].hunks[0];
+        assert_eq!(hunk.added, 2);
+        assert_eq!(hunk.removed, 1);
+        assert_eq!(hunk.added_lines, vec!["let x = 1;", "let y = 2;"]);
     }
 }

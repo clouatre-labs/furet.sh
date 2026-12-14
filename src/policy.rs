@@ -358,6 +358,10 @@ mod tests {
             needs_human,
             impact_severity: (ImpactSeverity::Degraded, 0.5),
             blocker_confirm: blocker,
+            money_paths: 0.0,
+            idempotency_risk: 0.0,
+            missing_dependency: 0.0,
+            schedule_conflict: 0.0,
             finding_decisions: Vec::new(),
         }
     }

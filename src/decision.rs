@@ -25,6 +25,10 @@ const MODEL_SELECTOR: &str = "clef-2";
 const MODEL_ROUTE: &str = "@cf/cloudflare/clef-2";
 /// Hard timeout for the decision call (SPEC §8.4: 10 s).
 const TIMEOUT_SECS: u64 = 10;
+/// Byte cap on redacted added-line content per file in the state payload.
+const MAX_BYTES_PER_FILE: usize = 4 * 1024;
+/// Byte cap on redacted added-line content across the whole payload.
+const MAX_BYTES_TOTAL: usize = 32 * 1024;
 
 /// Cloudflare credentials for the decision layer.
 pub struct Credentials {
@@ -186,6 +190,12 @@ pub struct DecisionAnswers {
     pub needs_human: f64,
     pub impact_severity: (ImpactSeverity, f64),
     pub blocker_confirm: f64,
+    /// Informational noul probabilities for the report (SPEC §8.2);
+    /// missing answers default to 0.0 and never affect gate verdicts.
+    pub money_paths: f64,
+    pub idempotency_risk: f64,
+    pub missing_dependency: f64,
+    pub schedule_conflict: f64,
     /// One decision per Layer 0 finding, in finding order (M3:
     /// keep/drop/escalate wiring for `drop_threshold`). Empty when the run
     /// had no findings or the envelope omitted the per-finding answers
@@ -194,20 +204,53 @@ pub struct DecisionAnswers {
 }
 
 /// Build the minimal request state: diff shape (paths, hunk headers, line
-/// counts — no full file contents), Layer 0 findings, and file tallies.
+/// counts) plus capped, secret-redacted added lines per file — never raw
+/// file contents. Files whose hunks retain no added lines degrade to the
+/// metadata-only summary. Truncation from the byte caps is marked with a
+/// boolean at the file and diff level.
 pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
+    let mut total_bytes = 0usize;
+    let mut diff_truncated = false;
     let file_summaries: Vec<Value> = files
         .iter()
         .map(|f| {
             let added: usize = f.hunks.iter().map(|h| h.added).sum();
             let removed: usize = f.hunks.iter().map(|h| h.removed).sum();
             let headers: Vec<&str> = f.hunks.iter().map(|h| h.header.as_str()).collect();
-            json!({
+            let mut summary = json!({
                 "path": f.path,
                 "added": added,
                 "removed": removed,
                 "hunks": headers,
-            })
+            });
+            // Retained added lines: redacted, then byte-capped (4 KiB per
+            // file, 32 KiB total). Redaction runs before any capping or
+            // serialization so no secret leaves the process.
+            let mut lines: Vec<String> = Vec::new();
+            let mut file_bytes = 0usize;
+            let mut truncated = false;
+            for hunk in &f.hunks {
+                for line in &hunk.added_lines {
+                    let line = crate::rules::secrets::redact_patterns(line);
+                    let len = line.len();
+                    if file_bytes + len > MAX_BYTES_PER_FILE || total_bytes + len > MAX_BYTES_TOTAL
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    file_bytes += len;
+                    total_bytes += len;
+                    lines.push(line);
+                }
+            }
+            if truncated {
+                diff_truncated = true;
+            }
+            if !lines.is_empty() {
+                summary["added_lines"] = json!(lines);
+                summary["truncated"] = json!(truncated);
+            }
+            summary
         })
         .collect();
     let findings_json: Vec<Value> = findings
@@ -215,7 +258,10 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
         .map(|f| serde_json::to_value(f).unwrap_or_else(|_| json!({"rule_id": f.rule_id})))
         .collect();
     json!({
-        "diff": { "files": file_summaries },
+        "diff": {
+            "files": file_summaries,
+            "truncated": diff_truncated,
+        },
         "findings": findings_json,
         "context": { "file_count": files.len() },
     })
@@ -223,6 +269,10 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
 
 /// Build the core questions per SPEC §8.2. `blocker_confirm` references the
 /// Layer 0 findings by id so the model judges actual findings.
+///
+/// The envelope (this top-level questions object) carries a
+/// `wording_version: 1` stamp: bump it whenever question instruction text
+/// changes, so recorded answers can be tied to the exact wording judged.
 pub fn build_questions(findings: &[Finding]) -> Value {
     let findings_list = if findings.is_empty() {
         "none".to_string()
@@ -234,6 +284,7 @@ pub fn build_questions(findings: &[Finding]) -> Value {
             .join("; ")
     };
     let mut questions = json!({
+        "wording_version": 1,
         "risk_area": {
             "type": "choice",
             "instructions": "Which risk area best describes this diff?",
@@ -244,7 +295,7 @@ pub fn build_questions(findings: &[Finding]) -> Value {
         },
         "needs_human": {
             "type": "noul",
-            "instructions": "Does this diff need a human reviewer before merge?",
+            "instructions": "Should a human reviewer approve this diff before it merges?",
         },
         "impact_severity": {
             "type": "score",
@@ -256,6 +307,23 @@ pub fn build_questions(findings: &[Finding]) -> Value {
             "instructions": format!(
                 "Is any of these Layer 0 findings a merge blocker? Findings: {findings_list}"
             ),
+        },
+        "money_paths": {
+            "type": "noul",
+            "instructions":
+                "Does this diff add or modify a path that moves, holds, or values money or tokens?",
+        },
+        "idempotency_risk": {
+            "type": "noul",
+            "instructions": "Can re-running this change duplicate a payment, transfer, or side effect?",
+        },
+        "missing_dependency": {
+            "type": "noul",
+            "instructions": "Does this diff call a function, service, or package that is not defined, imported, or declared anywhere in the diff?",
+        },
+        "schedule_conflict": {
+            "type": "noul",
+            "instructions": "Does the cron schedule combine day-of-month and day-of-week fields such that the job fires more often than intended?",
         },
     });
     // M3: one keep/drop/escalate choice question per Layer 0 finding,
@@ -313,6 +381,16 @@ fn keep_probability(answer: &Value, choice: Choice) -> f64 {
             .unwrap_or(1.0),
         Choice::Drop | Choice::Escalate => 1.0,
     }
+}
+
+/// Informational noul probability; missing answers default to 0.0 (these
+/// four §8.2 questions inform the report and never gate the verdict).
+fn informational_noul(answers: &Value, key: &str) -> f64 {
+    answers
+        .get(key)
+        .and_then(|a| a.get("noul"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
 }
 
 /// Parse the `result.answers` object into typed answers. Errors on missing
@@ -391,6 +469,10 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
         needs_human,
         impact_severity,
         blocker_confirm,
+        money_paths: informational_noul(answers, "money_paths"),
+        idempotency_risk: informational_noul(answers, "idempotency_risk"),
+        missing_dependency: informational_noul(answers, "missing_dependency"),
+        schedule_conflict: informational_noul(answers, "schedule_conflict"),
         finding_decisions,
     })
 }
@@ -561,6 +643,7 @@ mod tests {
                 header: "@@ -1,3 +1,4 @@".into(),
                 added: 4,
                 removed: 1,
+                added_lines: vec!["let x = 1;".into()],
             }],
         }];
         let findings = vec![Finding {
@@ -596,6 +679,147 @@ mod tests {
         assert!(q["criteria"].get("keep").is_some());
         assert!(q["criteria"].get("drop").is_some());
         assert!(q["criteria"].get("escalate").is_some());
+    }
+
+    #[test]
+    fn build_state_includes_capped_redacted_lines_and_marks_truncation() {
+        // A secret-shaped token must not survive into the state payload.
+        let secret_line = format!("{}{}", "ghp_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0");
+        let files = vec![ChangedFile {
+            path: "src/a.rs".into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -1,1 +1,2 @@".into(),
+                added: 2,
+                removed: 0,
+                added_lines: vec![
+                    "api_key = \"value\"".replace("value", &secret_line),
+                    "let y = 2;".into(),
+                ],
+            }],
+        }];
+        let state = build_state(&files, &[]);
+        let entry = &state["diff"]["files"][0];
+        let lines: Vec<String> = entry["added_lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(lines.iter().all(|l| !l.contains(&secret_line)));
+        assert!(lines[0].contains("[redacted]"));
+        assert_eq!(lines[1], "let y = 2;");
+        assert_eq!(entry["truncated"], false);
+        assert_eq!(state["diff"]["truncated"], false);
+
+        // Per-file byte cap: many long lines force truncation to be marked.
+        let long_line = "x".repeat(200);
+        let many = (0..100).map(|_| long_line.clone()).collect::<Vec<_>>();
+        let big = vec![ChangedFile {
+            path: "src/big.rs".into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -1,1 +1,101 @@".into(),
+                added: 100,
+                removed: 0,
+                added_lines: many,
+            }],
+        }];
+        let state = build_state(&big, &[]);
+        assert_eq!(state["diff"]["files"][0]["truncated"], true);
+        assert_eq!(state["diff"]["truncated"], true);
+        let total: usize = state["diff"]["files"][0]["added_lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().len())
+            .sum();
+        assert!(total <= 4 * 1024);
+    }
+
+    #[test]
+    fn build_state_degrades_to_metadata_only_when_no_lines_retained() {
+        let files = vec![ChangedFile {
+            path: "src/b.rs".into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -1,3 +1,3 @@".into(),
+                added: 0,
+                removed: 2,
+                added_lines: Vec::new(),
+            }],
+        }];
+        let state = build_state(&files, &[]);
+        let entry = &state["diff"]["files"][0];
+        assert!(entry.get("added_lines").is_none());
+        assert_eq!(entry["removed"], 2);
+        assert_eq!(state["diff"]["truncated"], false);
+    }
+    #[test]
+    fn questions_envelope_stamps_wording_version_and_four_core_questions() {
+        let questions = build_questions(&[]);
+        assert_eq!(questions["wording_version"], 1);
+        for key in [
+            "money_paths",
+            "idempotency_risk",
+            "missing_dependency",
+            "schedule_conflict",
+        ] {
+            assert_eq!(questions[key]["type"], "noul");
+        }
+        let money = questions["money_paths"]["instructions"].as_str().unwrap();
+        assert!(money.starts_with("Does this diff add or modify a path"));
+        // Predicate-positive needs_human wording: yes = approval required.
+        let needs = questions["needs_human"]["instructions"].as_str().unwrap();
+        assert_eq!(
+            needs,
+            "Should a human reviewer approve this diff before it merges?"
+        );
+    }
+
+    #[test]
+    fn parses_informational_answers_and_tolerates_missing_ones() {
+        let with_all: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0},
+                "money_paths": {"type": "noul", "noul": 0.9},
+                "idempotency_risk": {"type": "noul", "noul": 0.8},
+                "missing_dependency": {"type": "noul", "noul": 0.7},
+                "schedule_conflict": {"type": "noul", "noul": 0.6}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&with_all).unwrap();
+        assert!((parsed.money_paths - 0.9).abs() < f64::EPSILON);
+        assert!((parsed.idempotency_risk - 0.8).abs() < f64::EPSILON);
+        assert!((parsed.missing_dependency - 0.7).abs() < f64::EPSILON);
+        assert!((parsed.schedule_conflict - 0.6).abs() < f64::EPSILON);
+
+        let minimal: Value = serde_json::from_str(
+            r#"{
+                "risk_area": {"type": "choice", "choice": "none"},
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "impact_severity": {"type": "score", "score": "routine"},
+                "blocker_confirm": {"type": "noul", "noul": 0.0}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&minimal).unwrap();
+        assert_eq!(parsed.money_paths, 0.0);
+        assert_eq!(parsed.idempotency_risk, 0.0);
+        assert_eq!(parsed.missing_dependency, 0.0);
+        assert_eq!(parsed.schedule_conflict, 0.0);
+    }
+    #[test]
+    fn redact_patterns_replaces_secret_shaped_tokens() {
+        // Built at runtime so no literal secret-shaped token lands in
+        // source (secret-scan hooks would flag it).
+        let pat = format!("ghp_{}", "A".repeat(36));
+        let text = format!("{pat} and password = \"hunter2hunter2\"");
+        let out = crate::rules::secrets::redact_patterns(&text);
+        assert!(!out.contains(&pat));
+        assert!(!out.contains("hunter2hunter2"));
+        assert!(out.contains("[redacted]"));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use furet_cli::decision::{self, DecisionLayer};
 use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
-use furet_cli::policy;
+use furet_cli::policy::{self, Verdict};
 use furet_cli::report::Report;
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
@@ -237,7 +237,8 @@ fn review(
         OutputFormat::Sarif => println!("{}", report.render_sarif()?),
     }
     // M3 (SPEC §11): --post is explicit opt-in. Failure to post is a
-    // warning; it never changes the exit code.
+    // warning; posting does not affect the gate exit code (which now
+    // also fails on a NeedsHuman verdict, see gate_exit).
     if post {
         match pr {
             None => anyhow::bail!("--post requires --pr <NUMBER>"),
@@ -253,14 +254,39 @@ fn review(
         println!("{}", policy.decision_line(answers, verdict));
     }
     let fail_threshold: Severity = fail_on.into();
-    if report
+    let severity_breach = report
         .findings
         .iter()
-        .any(|f| f.severity >= fail_threshold.max(policy.fail_on))
-    {
-        return Ok(1);
+        .any(|f| f.severity >= fail_threshold.max(policy.fail_on));
+    Ok(gate_exit(verdict, severity_breach))
+}
+
+/// Gate exit code: a findings-severity breach or a NeedsHuman verdict both
+/// fail CI (exit 1); findings-gate is checked first but the outcome is the
+/// same. Only a clean approve exits 0.
+fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
+    if severity_breach || verdict == Verdict::NeedsHuman {
+        1
+    } else {
+        0
     }
-    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gate_exit;
+    use furet_cli::policy::Verdict;
+
+    #[test]
+    fn needs_human_verdict_exits_one() {
+        assert_eq!(gate_exit(Verdict::NeedsHuman, false), 1);
+    }
+
+    #[test]
+    fn severity_breach_exits_one_and_approve_exits_zero() {
+        assert_eq!(gate_exit(Verdict::Approve, true), 1);
+        assert_eq!(gate_exit(Verdict::Approve, false), 0);
+    }
 }
 
 fn scan(
