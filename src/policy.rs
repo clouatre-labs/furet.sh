@@ -56,8 +56,6 @@ pub struct Policy {
     pub fail_on: Severity,
     /// Keep-probability above which a diff needs a human (SPEC §8.3).
     pub needs_human_threshold: f64,
-    /// Drop threshold (reserved for M3 per-finding keep/drop).
-    pub drop_threshold: f64,
     /// Blocker-confirm probability that escalates a finding one severity step.
     pub escalate_threshold: f64,
     /// Per-risk-area verdict routing.
@@ -87,7 +85,6 @@ impl Default for Policy {
             version: 1,
             fail_on: Severity::Issue,
             needs_human_threshold: 0.65,
-            drop_threshold: 0.30,
             escalate_threshold: 0.75,
             risk,
             source: "built-in defaults".to_string(),
@@ -175,14 +172,13 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
                 anyhow::bail!("[policy] version must be an integer; expected 1");
             }
         }
-        policy.version = 1;
     }
 
     if let Some(gate) = root.get("gate").and_then(toml::Value::as_table) {
         for key in gate.keys() {
             if !matches!(
                 key.as_str(),
-                "fail_on" | "needs_human_threshold" | "drop_threshold" | "escalate_threshold"
+                "fail_on" | "needs_human_threshold" | "escalate_threshold"
             ) {
                 warnings.push(format!("unknown key {key:?} in [gate]; ignored"));
             }
@@ -207,7 +203,6 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
         }
         for (key, field) in [
             ("needs_human_threshold", &mut policy.needs_human_threshold),
-            ("drop_threshold", &mut policy.drop_threshold),
             ("escalate_threshold", &mut policy.escalate_threshold),
         ] {
             if let Some(v) = gate.get(key) {
@@ -375,7 +370,6 @@ version = 1
 [gate]
 fail_on = ["issue"]
 needs_human_threshold = 0.70
-drop_threshold = 0.25
 escalate_threshold = 0.80
 
 [risk]
@@ -430,6 +424,15 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         assert!(warnings.iter().any(|w| w.contains("mystery")));
         assert!(warnings.iter().any(|w| w.contains("banana")));
         assert_eq!(policy.risk.get("ci").unwrap().verdict, Verdict::NeedsHuman);
+    }
+
+    #[test]
+    fn drop_threshold_is_now_an_unknown_key_and_warns() {
+        let text = "[policy]\nversion = 1\n\n[gate]\ndrop_threshold = 0.25\n";
+        let (policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
+        assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+        assert!(warnings[0].contains("drop_threshold"));
+        assert_eq!(policy.version, 1);
     }
 
     #[test]
@@ -498,7 +501,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         assert_eq!(findings[0].severity, Severity::Warning);
     }
 
-    // M3: drop_threshold wiring (keep/drop/escalate per finding).
+    // Gate routing on explicit model choice; escalate_threshold for blocker_confirm.
 
     fn with_decisions(
         mut base: DecisionAnswers,

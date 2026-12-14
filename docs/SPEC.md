@@ -151,7 +151,6 @@ version = 1
 [gate]
 fail_on = ["issue"]
 needs_human_threshold = 0.65
-drop_threshold = 0.30
 escalate_threshold = 0.75
 
 [risk]
@@ -247,7 +246,7 @@ Zero configuration for the default experience. The only optional config file is 
 | **M0 — Skeleton** | Crate `furet-cli`, CLI shape, diff plumbing, Finding/report/SARIF, `scan` end-to-end, hygiene rules | `furet scan` returns findings; fixtures in CI | **Done** (PR #2) |
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
-| **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via `[gate] drop_threshold`/`escalate_threshold`, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
+| **M3 — Polish** | `--post` (gh PR comment, explicit opt-in), per-finding keep/drop/escalate via explicit model choice with `[gate] escalate_threshold` for blocker confirmation, `furet-scan` CI self-scan job with SARIF artifact | Self-scan green on this repo; posting failure is warning-only | **Done** |
 | **Release engineering (v0.1.0)** | crates.io 0.1.0 publish (trusted publishing, tag-driven `release.yml`), Homebrew formula in `clouatre-labs/homebrew-tap`, aptu repo archival | v0.1.0 shipped on crates.io and Homebrew | **Done** |
 | **Nightly eval** | `.github/workflows/nightly.yml`: fixture-gate threshold check, per-rule metrics JSONL artifact, decision-layer eval when credentials exist | Nightly run green; metrics artifact published daily | **Done** |
 | **Deferred — remaining release engineering** | docs page, SLSA provenance | post-0.1.0 | Explicitly deferred |
