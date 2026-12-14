@@ -57,8 +57,10 @@ fn is_comment(line: &str) -> bool {
 
 const BPS_MAX: i64 = 10_000;
 const PERCENT_MAX: i64 = 100;
-const HUGE: i64 = 1_000_000_000_000_000;
-const TINY: i64 = 1_000_000;
+/// Plausibility band for literals near wei/decimals context: values at or
+/// below LOW are wei-floor scale, values at or above HIGH are absurdly large.
+const BAND_LOW: u128 = 100_000_000;
+const BAND_HIGH: u128 = 1_000_000_000_000_000_000_000_000;
 
 /// Lines of context (before and after) scanned for token/wei identifiers.
 const MAGNITUDE_WINDOW: usize = 3;
@@ -179,8 +181,6 @@ impl Rule for ConstantOrderOfMagnitude {
                 if start > 0 && line.as_bytes()[start - 1] == b'.' {
                     continue;
                 }
-                // Skip values that overflow i64; magnitudes beyond i64 are
-                // unrepresentable here and not advisory-worthy.
                 let digits = cap
                     .get(1)
                     .expect("group 1")
@@ -188,10 +188,15 @@ impl Rule for ConstantOrderOfMagnitude {
                     .replace('_', "")
                     .chars()
                     .count();
+                // Noise guard: literals with fewer than 5 digits are indices,
+                // counts, or small constants (e.g. `42`), not order-of-
+                // magnitude claims; skip them before the band check.
                 if digits < 5 {
                     continue;
                 }
-                let Ok(value): Result<i64, _> = cap
+                // Skip values that overflow u128 (arbitrary-precision or
+                // pathological literals) without flagging them.
+                let Ok(value): Result<u128, _> = cap
                     .get(1)
                     .expect("group 1")
                     .as_str()
@@ -200,18 +205,75 @@ impl Rule for ConstantOrderOfMagnitude {
                 else {
                     continue;
                 };
-                if value >= HUGE || (value > 0 && value <= TINY) {
+                if value <= BAND_LOW || value >= BAND_HIGH {
                     findings.push(finding(
                         self.meta(),
                         path,
                         (i + 1) as u32,
                         format!(
-                            "integer literal {value} sits near a wei/decimals/token-supply context; advisory only — verify the order of magnitude (10^15 to 10^18 is typical for token-precision constants)"
+                            "integer literal {value} near a wei/decimals context falls outside the plausible band (10^8 to 10^21); advisory only — verify the order of magnitude"
                         ),
                     ));
                 }
             }
         }
         findings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiny_wei_scale_literal_fires() {
+        // Arrange: wei-floor literal next to a decimals declaration.
+        let content = "uint8 public decimals = 18;\nuint256 public gasFloor = 5000000;\n";
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        // Assert
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn absurd_large_literal_fires() {
+        // Arrange: 1e35-scale literal near token context.
+        let content = "uint8 public decimals = 18;\nuint256 public huge = 100000000000000000000000000000000000;\n";
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        // Assert
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn typical_total_supply_does_not_fire() {
+        // Arrange: 1e17 totalSupply near decimals is a plausible magnitude.
+        let content =
+            "uint256 public totalSupply = 100000000000000000;\nuint8 public decimals = 18;\n";
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        // Assert
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn small_literal_near_token_context_does_not_fire() {
+        // Arrange: a tiny literal (42) next to token context is noise, not a
+        // magnitude claim; the sub-5-digit guard must skip it.
+        let content = "uint8 public decimals = 18;\nuint256 public small = 42;\n";
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        // Assert
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn overflow_u128_literal_is_skipped() {
+        // Arrange: literal far beyond u128 range is skipped, not flagged.
+        let content = "uint8 public decimals = 18;\nuint256 public x = 99999999999999999999999999999999999999999999999999999999999999999999999999999999;\n";
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        // Assert
+        assert!(findings.is_empty());
     }
 }
