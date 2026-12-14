@@ -12,3 +12,8 @@ export function loadMode(raw: string | null): PayoutMode {
 export function castOnly(raw: string): PayoutMode {
   return raw as PayoutMode;
 }
+
+export function parseNullishNoCast(raw: string): PayoutMode {
+  const m = JSON.parse(raw) ?? defaultMode();
+  return m;
+}
