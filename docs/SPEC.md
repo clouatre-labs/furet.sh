@@ -1,10 +1,10 @@
 # Furet — Product Specification
 
-**Version:** 0.2.1
-**Status:** Active (v0.2.1 released; v0.3 prep on `main`)
+**Version:** 0.3.1
+**Status:** Active (v0.3.1)
 **Domain:** furet.sh
 **License:** Apache-2.0
-**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.2.1`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
+**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.3.1`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
 **Predecessors:** `aptu`, `aptu-github-app` (archived on Furet's first stable release)
 
 ---
@@ -261,8 +261,8 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
-| **Release engineering** | crates.io `0.1.0`–`0.2.1` published (trusted publishing, tag-driven `release.yml`), aptu repo archival | `furet-cli` `0.2.1` live on crates.io | **Done** |
-| **Deferred — remaining release engineering** | Homebrew formula (`clouatre-labs/homebrew-tap`), docs page, SLSA provenance | post-0.2.1 | Explicitly deferred |
+| **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io | **Done** |
+| **Deferred — remaining release engineering** | Homebrew formula (`clouatre-labs/homebrew-tap`), docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
@@ -275,7 +275,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 
 ## 16. Resolved decisions
 
-1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; `0.1.0` shipped 2026-12-14 via tag `v0.1.0`; currently at `0.2.1`.
+1. **Crate name:** `furet-cli`; binary `furet`; repo `furet.sh`. crates.io disallows dots (Cargo Book); `furet` was taken 2026-11-30 by an unrelated CLI. `furet-cli` 0.0.1 published as placeholder; `0.1.0` shipped 2026-12-14 via tag `v0.1.0`; currently at `0.3.1`.
 2. **Parsing rules at PoC:** regex-based (KISS); tree-sitter grammars deferred until regex precision is measured against the fixture corpus.
 3. **SARIF input merge:** out of scope for PoC; `furet scan` stays strictly first-party findings.
 4. **Policy precedence:** `--policy` wins over repo-root `furet.toml`, which wins over built-in defaults; no merge semantics.
