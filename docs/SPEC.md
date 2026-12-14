@@ -176,7 +176,6 @@ furet review [REF]         Find defects in the diff between <ref> (default: merg
   --staged                 Review only staged changes
   --fail-on <SEV,...>      Exit 1 when findings at these severities exist (default: issue)
   --output text|json|sarif Output format (default: text)
-  --sarif-output <PATH>    Write SARIF to file
   --post                   Post the report as a PR comment via gh (requires --pr and gh auth)
   --no-model               Force Layer 0 only
   --policy <PATH>          Policy table override
