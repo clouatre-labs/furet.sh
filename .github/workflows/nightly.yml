@@ -55,13 +55,23 @@ jobs:
           STAMP="$(date -u +%F)"
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ "$(git rev-list --count HEAD)" -gt 1 ]; then
             BASE="$(git rev-parse HEAD~1)"
-            DECISION="$(./target/release/furet review --base "$BASE" --output json 2>&1 | tail -1 || true)"
-            printf '%s\n' "$DECISION" | jq -c --arg stamp "$STAMP" --argjson wv 1 \
-              '{stamp: $stamp, layer: "decision", wording_version: $wv, verdict_line: .}' \
-              >> eval-metrics.jsonl || true
+            rc=0
+            ./target/release/furet review --base "$BASE" HEAD --output json > review.out || rc=$?
+            if [ "$rc" -ge 2 ]; then
+              echo "::error::furet review failed with exit code $rc"
+              exit "$rc"
+            fi
+            DECISION_LINE="$(grep -m1 '^Decision: ' review.out || true)"
+            if [ -z "$DECISION_LINE" ]; then
+              echo "::error::Missing Decision line in furet review output"
+              exit 1
+            fi
+            jq -cn --arg stamp "$STAMP" --argjson wv 1 --arg verdict "$DECISION_LINE" \
+              '{stamp: $stamp, layer: "decision", wording_version: $wv, verdict_line: $verdict}' \
+              >> eval-metrics.jsonl
           else
             jq -cn --arg stamp "$STAMP" --argjson wv 1 \
-              '{stamp: $stamp, layer: "decision", wording_version: $wv, status: "skipped (no credentials or shallow history)"} | tojson' \
+              '{stamp: $stamp, layer: "decision", wording_version: $wv, status: "skipped (no credentials or shallow history)"}' \
               >> eval-metrics.jsonl
           fi
       - name: Upload metrics artifact
