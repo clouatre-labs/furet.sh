@@ -115,7 +115,7 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 
 | Family | Rule examples | Notes |
 |---|---|---|
-| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire) | Encodes aptu blockers |
+| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `.furet/environments.toml`) | Encodes aptu blockers |
 | **Fail-open parsing** | `parse/fail-open-cast` (TS `as` / Rust `as` casts permissive-first), `parse/unknown-to-permissive` (match arms mapping unknown input to the live/enabled branch) | Regex-based at PoC; tree-sitter later |
 | **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` | Narrow, high-precision rules only |
 | **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |

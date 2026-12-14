@@ -16,7 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use furet_cli::rules::registry;
+use furet_cli::rules::{RuleContext, registry};
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
 struct Expected {
@@ -66,6 +66,25 @@ fn every_fixture_dir_matches_expected_findings() {
             .find(|r| r.meta().id == rule_id)
             .unwrap_or_else(|| panic!("rule {rule_id} not registered"));
 
+        // Per-dir context: an environments.toml fixture supplies the
+        // inventory the rule checks against; otherwise the context is
+        // empty (the pure-check default path).
+        let ctx = match fs::read_to_string(dir.join("environments.toml")) {
+            Ok(toml_src) => {
+                #[derive(serde::Deserialize)]
+                struct Inventory {
+                    #[serde(default)]
+                    protected: Vec<String>,
+                }
+                let inventory: Inventory = toml::from_str(&toml_src)
+                    .unwrap_or_else(|e| panic!("{rule_id}: parse environments.toml: {e}"));
+                RuleContext {
+                    protected_environments: inventory.protected,
+                }
+            }
+            Err(_) => RuleContext::default(),
+        };
+
         let expected: Vec<Expected> = serde_json::from_str(
             &fs::read_to_string(dir.join("expected.json"))
                 .unwrap_or_else(|e| panic!("{rule_id}: read expected.json: {e}")),
@@ -77,7 +96,11 @@ fn every_fixture_dir_matches_expected_findings() {
             .expect("read fixture dir")
             .filter_map(Result::ok)
             .map(|e| e.path())
-            .filter(|p| p.is_file() && p.file_name() != Some(std::ffi::OsStr::new("expected.json")))
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name() != Some(std::ffi::OsStr::new("expected.json"))
+                    && p.file_name() != Some(std::ffi::OsStr::new("environments.toml"))
+            })
             .collect();
         entries.sort();
         for file in entries {
@@ -87,7 +110,7 @@ fn every_fixture_dir_matches_expected_findings() {
                 .expect("utf8 file name")
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
-            for f in rule.check(&name, &content) {
+            for f in rule.check_with(&name, &content, &ctx) {
                 actual.push((f.rule_id, f.severity.as_str().to_string(), name.clone()));
             }
         }
@@ -111,7 +134,7 @@ fn registry_covers_every_fixture_rule() {
     let fixture_count = fixture_dirs(&root).len();
     // Assert: one registered rule per fixture dir (hygiene rules are
     // covered end-to-end by fixtures/scan and tests/cli.rs).
-    assert_eq!(fixture_count, 8, "expected 8 fixture dirs");
+    assert_eq!(fixture_count, 9, "expected 9 fixture dirs");
     for dir in fixture_dirs(&root) {
         let rule_id = dir
             .strip_prefix(&root)
