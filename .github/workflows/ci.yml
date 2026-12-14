@@ -85,7 +85,7 @@ jobs:
         run: |
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(Cargo\.(toml|lock)|src/|tests/|fixtures/|\.github/workflows/ci\.yml)$' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+          elif grep -qE '^(Cargo\.(toml|lock)|src/|tests/|fixtures/|\.github/workflows/ci\.yml)' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
