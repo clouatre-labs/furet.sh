@@ -17,7 +17,7 @@ jobs:
     name: Lint Commits
     permissions:
       contents: read
-    uses: clouatre-labs/.github/.github/workflows/lint-commits.yml@3d8f085646c683e7decb7d16edf719fab4bbcb1a # main
+    uses: clouatre-labs/.github/.github/workflows/lint-commits.yml@8afbcbe8cb2c785b354135cc53a4f8fd3c7d5eac # main
     with:
       base-sha: ${{ github.event.pull_request.base.sha }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -29,7 +29,7 @@ jobs:
     name: Security Result
     permissions:
       contents: read
-    uses: clouatre-labs/.github/.github/workflows/security-lint.yml@3d8f085646c683e7decb7d16edf719fab4bbcb1a # main
+    uses: clouatre-labs/.github/.github/workflows/security-lint.yml@8afbcbe8cb2c785b354135cc53a4f8fd3c7d5eac # main
     with:
       label: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
 
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
       - name: Build (release)
