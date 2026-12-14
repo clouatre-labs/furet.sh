@@ -44,7 +44,7 @@ furet review --base main
 Scan a whole tree keylessly and emit SARIF:
 
 ```sh
-furet scan . --sarif-out furet.sarif
+furet scan . --sarif-output furet.sarif
 ```
 
 List the registered rules and inspect the effective policy:
@@ -90,8 +90,9 @@ This repository's CI runs a `Furet Scan` job: it builds the release binary, runs
 
 ## Rules
 
-Eight rules across four families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
+Eleven rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
 
+- **`hygiene/`** — oversize and generated files
 - **`wf/`** — workflow leftovers
 - **`sec/`** — secret and token detection, output redacted
 - **`parse/`** — syntax and parse hazards

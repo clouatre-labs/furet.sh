@@ -2,11 +2,11 @@
 
 ## Project overview
 
-furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + thin `main.rs` bin): Layer 0 runs keyless deterministic rules (families `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys. Layout: `src/rules/` holds the rule registry and fixture-gated implementations, `src/diff.rs` the git diff targeting, `src/decision.rs` the Clef client, `src/policy.rs` the policy table and gate, `src/report.rs` the renderers, `src/scan.rs` the tree scanner, `src/post.rs` the `gh` PR-comment path. The design spec is `docs/SPEC.md` (§14 tracks deferred work; §16 records naming decisions).
+furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + thin `main.rs` bin): Layer 0 runs keyless deterministic rules (families `hygiene/`, `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys. Layout: `src/rules/` holds the rule registry and fixture-gated implementations, `src/diff.rs` the git diff targeting, `src/decision.rs` the Clef client, `src/policy.rs` the policy table and gate, `src/report.rs` the renderers, `src/scan.rs` the tree scanner, `src/post.rs` the `gh` PR-comment path. The design spec is `docs/SPEC.md` (§14 tracks deferred work; §16 records naming decisions).
 
 ## Stack & Commands
 
-Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_json, toml 0.9, ureq 2, anyhow.
+Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_json, toml 1.0, ureq 3, anyhow.
 
 ```sh
 # build:  cargo build --release
