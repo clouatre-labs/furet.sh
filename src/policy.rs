@@ -414,7 +414,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.80);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Other, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
             Verdict::NeedsHuman
         );
     }
@@ -425,7 +425,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.50);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Other, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
             Verdict::Approve
         );
     }
@@ -488,7 +488,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
             &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
         );
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Other, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
             Verdict::Approve
         );
         assert!(findings.is_empty());
@@ -499,7 +499,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let mut findings = vec![finding(Severity::Warning)];
         let a = with_decisions(answers(0.0), &[crate::decision::Choice::Keep]);
-        policy.apply_gate(&mut findings, RiskArea::Other, Some(&a));
+        policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Warning);
     }
@@ -510,12 +510,12 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         // warning -> issue.
         let mut findings = vec![finding(Severity::Warning)];
         let a = with_decisions(answers(0.0), &[crate::decision::Choice::Escalate]);
-        policy.apply_gate(&mut findings, RiskArea::Other, Some(&a));
+        policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Issue);
         // capped at issue
         let mut findings = vec![finding(Severity::Issue)];
-        policy.apply_gate(&mut findings, RiskArea::Other, Some(&a));
+        policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
         assert_eq!(findings[0].severity, Severity::Issue);
     }
 
@@ -529,7 +529,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         // Decision present but per-finding answers missing/mismatched.
         let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
         let a = with_decisions(answers(0.0), &[crate::decision::Choice::Drop]);
-        policy.apply_gate(&mut findings, RiskArea::Other, Some(&a));
+        policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
         assert_eq!(findings.len(), 2);
         assert_eq!(findings[0].severity, Severity::Warning);
     }

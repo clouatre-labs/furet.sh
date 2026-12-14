@@ -101,7 +101,6 @@ pub enum RiskArea {
     Auth,
     Ci,
     Data,
-    Other,
 }
 
 impl RiskArea {
@@ -112,7 +111,6 @@ impl RiskArea {
             RiskArea::Auth => "auth",
             RiskArea::Ci => "ci",
             RiskArea::Data => "data",
-            RiskArea::Other => "other",
         }
     }
 
@@ -123,7 +121,6 @@ impl RiskArea {
             "auth" => Ok(RiskArea::Auth),
             "ci" => Ok(RiskArea::Ci),
             "data" => Ok(RiskArea::Data),
-            "other" => Ok(RiskArea::Other),
             other => Err(anyhow::anyhow!("unknown risk_area choice: {other:?}")),
         }
     }
@@ -134,7 +131,8 @@ impl RiskArea {
 /// Priority order: `Money` > `Auth` > `Ci` > `Data` > `None`.
 pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
     const MONEY_TERMS: &[&str] = &[
-        "pay", "payout", "charge", "refund", "wei", "billing", "invoice", "stripe", "ledger",
+        "pay", "payment", "payments", "payout", "payouts", "charge", "refund", "wei", "billing",
+        "invoice", "stripe", "ledger",
     ];
     const AUTH_TERMS: &[&str] = &[
         "auth",
@@ -143,12 +141,17 @@ pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
         "rbac",
         "acl",
         "credential",
+        "credentials",
         "session",
+        "sessions",
     ];
-    const DATA_TERMS: &[&str] = &["migration", "schema", ".sql", "database"];
+    const DATA_TERMS: &[&str] = &["migration", "migrations", "schema", "schemas", "database"];
 
-    let contains_any =
-        |haystack: &str, terms: &[&str]| -> bool { terms.iter().any(|t| haystack.contains(t)) };
+    let has_token = |haystack: &str, terms: &[&str]| -> bool {
+        haystack
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| terms.contains(&tok))
+    };
 
     let mut has_auth = false;
     let mut has_ci = false;
@@ -156,27 +159,27 @@ pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
 
     for f in files {
         let path = f.path.to_ascii_lowercase();
-        if contains_any(&path, MONEY_TERMS)
+        if has_token(&path, MONEY_TERMS)
             || f.hunks
                 .iter()
                 .flat_map(|h| h.added_lines.iter())
-                .any(|line| contains_any(&line.to_ascii_lowercase(), MONEY_TERMS))
+                .any(|line| has_token(&line.to_ascii_lowercase(), MONEY_TERMS))
         {
             return RiskArea::Money;
         }
         if !has_auth
-            && (contains_any(&path, AUTH_TERMS)
+            && (has_token(&path, AUTH_TERMS)
                 || f.hunks
                     .iter()
                     .flat_map(|h| h.added_lines.iter())
-                    .any(|line| contains_any(&line.to_ascii_lowercase(), AUTH_TERMS)))
+                    .any(|line| has_token(&line.to_ascii_lowercase(), AUTH_TERMS)))
         {
             has_auth = true;
         }
         if !has_ci && path.starts_with(".github/workflows/") {
             has_ci = true;
         }
-        if !has_data && contains_any(&path, DATA_TERMS) {
+        if !has_data && (has_token(&path, DATA_TERMS) || path.ends_with(".sql")) {
             has_data = true;
         }
     }
@@ -511,6 +514,64 @@ mod tests {
             RiskArea::None
         );
         assert_eq!(classify_risk_area(&[]), RiskArea::None);
+    }
+
+    #[test]
+    fn classify_risk_area_matches_tokens_and_rejects_substrings() {
+        let file = |path: &str, lines: &[&str]| ChangedFile {
+            path: path.into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -1,1 +1,1 @@".into(),
+                added: lines.len(),
+                removed: 0,
+                added_lines: lines.iter().map(|s| (*s).to_string()).collect(),
+            }],
+        };
+
+        // Positive token matches across paths and added lines.
+        assert_eq!(
+            classify_risk_area(&[file("src/pay_service.rs", &[])]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/lib.rs", &["payout"])]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/lib.rs", &["refund"])]),
+            RiskArea::Money
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/user_auth.rs", &[])]),
+            RiskArea::Auth
+        );
+        assert_eq!(
+            classify_risk_area(&[file("src/lib.rs", &["auth-token"])]),
+            RiskArea::Auth
+        );
+        assert_eq!(
+            classify_risk_area(&[file("db/schema.sql", &[])]),
+            RiskArea::Data
+        );
+
+        // Near-misses must not trigger substring false positives.
+        for (path, line) in [
+            ("src/payload.rs", "let payload = vec![];"),
+            ("src/display.rs", "impl Display for Widget {}"),
+            ("src/author.rs", "let author = \"alice\";"),
+            (
+                "src/authority.rs",
+                "let authority = \"https://example.test\";",
+            ),
+            ("src/weight.rs", "let weight = 10;"),
+            ("src/oracle.rs", "let oracle = 1;"),
+        ] {
+            assert_eq!(
+                classify_risk_area(&[file(path, &[line])]),
+                RiskArea::None,
+                "near-miss {path:?} / {line:?} should classify as None"
+            );
+        }
     }
 
     #[test]
