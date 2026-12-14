@@ -376,22 +376,24 @@ pub fn call(
             "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{MODEL_ROUTE}",
             creds.account_id
         );
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(TIMEOUT_SECS))
-            .build();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(TIMEOUT_SECS)))
+            .build()
+            .new_agent();
         let body = json!({
             "model": MODEL_SELECTOR,
             "state": state,
             "questions": questions,
         });
-        let response = agent
+        let mut response = agent
             .post(&url)
-            .set("Authorization", &format!("Bearer {}", creds.token))
-            .set("Content-Type", "application/json")
+            .header("Authorization", &format!("Bearer {}", creds.token))
+            .header("Content-Type", "application/json")
             .send_json(body)
             .map_err(|e| anyhow::anyhow!(redact(&e.to_string(), creds)))?;
         let payload: Value = response
-            .into_json()
+            .body_mut()
+            .read_json()
             .map_err(|e| anyhow::anyhow!(redact(&e.to_string(), creds)))?;
         if payload.get("success").and_then(Value::as_bool) != Some(true) {
             anyhow::bail!(redact(
