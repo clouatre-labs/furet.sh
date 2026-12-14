@@ -11,6 +11,12 @@ use std::collections::BTreeMap;
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_human: Option<f64>,
     pub findings: Vec<Finding>,
     pub summary: Summary,
 }
@@ -31,12 +37,28 @@ impl Report {
         }
         Self {
             schema: "furet.report/v1",
+            layer: None,
+            verdict: None,
+            needs_human: None,
             summary: Summary {
                 total: findings.len(),
                 by_severity,
             },
             findings,
         }
+    }
+
+    /// Attach review-gate metadata (`layer`, `verdict`, and optional `needs_human` score).
+    pub fn with_gate_metadata(
+        mut self,
+        layer: &str,
+        verdict: &str,
+        needs_human: Option<f64>,
+    ) -> Self {
+        self.layer = Some(layer.to_string());
+        self.verdict = Some(verdict.to_string());
+        self.needs_human = needs_human;
+        self
     }
 
     /// Human-readable text rendering.
@@ -117,5 +139,30 @@ fn sarif_level(severity: Severity) -> &'static str {
         Severity::Issue => "error",
         Severity::Warning => "warning",
         Severity::Info | Severity::Suggestion => "note",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Report;
+
+    #[test]
+    fn report_new_omits_optional_gate_fields_in_json() {
+        let report = Report::new(Vec::new());
+        let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
+        assert_eq!(json["schema"], "furet.report/v1");
+        assert!(json.get("layer").is_none());
+        assert!(json.get("verdict").is_none());
+        assert!(json.get("needs_human").is_none());
+    }
+
+    #[test]
+    fn report_with_gate_metadata_serializes_fields_in_json() {
+        let report =
+            Report::new(Vec::new()).with_gate_metadata("decision", "request_changes", Some(0.42));
+        let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
+        assert_eq!(json["layer"], "decision");
+        assert_eq!(json["verdict"], "request_changes");
+        assert_eq!(json["needs_human"], 0.42);
     }
 }

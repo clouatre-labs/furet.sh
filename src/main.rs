@@ -118,7 +118,7 @@ impl From<SeverityArg> for Severity {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum OutputFormat {
     Text,
     Json,
@@ -231,12 +231,23 @@ fn review(
             }
         }
     };
-    println!("{}", layer.header());
+    if output == OutputFormat::Text {
+        println!("{}", layer.header());
+    }
 
     // Merge Layer 0 findings with Layer 1 answers per policy thresholds.
     let verdict = policy.apply_gate(&mut findings, layer.answers());
 
-    let report = Report::new(findings);
+    let layer_name = if layer.answers().is_some() {
+        "decision"
+    } else {
+        "deterministic"
+    };
+    let report = Report::new(findings).with_gate_metadata(
+        layer_name,
+        verdict.as_str(),
+        layer.answers().map(|a| a.needs_human),
+    );
     let text_report = report.render_text();
     match output {
         OutputFormat::Text => print!("{text_report}"),
@@ -244,8 +255,8 @@ fn review(
         OutputFormat::Sarif => println!("{}", report.render_sarif()?),
     }
     // M3 (SPEC §11): --post is explicit opt-in. Failure to post is a
-    // warning; posting does not affect the gate exit code (which now
-    // also fails on a NeedsHuman verdict, see gate_exit).
+    // warning; posting does not affect the gate exit code (which fails
+    // on a NeedsHuman or RequestChanges verdict, see gate_exit).
     if post {
         match pr {
             None => anyhow::bail!("--post requires --pr <NUMBER>"),
@@ -257,7 +268,9 @@ fn review(
             }
         }
     }
-    if let Some(answers) = layer.answers() {
+    if output == OutputFormat::Text
+        && let Some(answers) = layer.answers()
+    {
         println!("{}", policy.decision_line(answers, verdict));
     }
     let fail_threshold = effective_fail_on(fail_on.map(Severity::from), policy.fail_on);
@@ -271,11 +284,10 @@ fn effective_fail_on(cli: Option<Severity>, policy: Severity) -> Severity {
     cli.unwrap_or(policy)
 }
 
-/// Gate exit code: a findings-severity breach or a NeedsHuman verdict both
-/// fail CI (exit 1); findings-gate is checked first but the outcome is the
-/// same. Only a clean approve exits 0.
+/// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
+/// `RequestChanges` verdict all fail CI (exit 1). Only a clean approve exits 0.
 fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
-    if severity_breach || verdict == Verdict::NeedsHuman {
+    if severity_breach || matches!(verdict, Verdict::NeedsHuman | Verdict::RequestChanges) {
         1
     } else {
         0
@@ -291,6 +303,12 @@ mod tests {
     #[test]
     fn needs_human_verdict_exits_one() {
         assert_eq!(gate_exit(Verdict::NeedsHuman, false), 1);
+    }
+
+    #[test]
+    fn request_changes_verdict_exits_one() {
+        assert_eq!(gate_exit(Verdict::RequestChanges, false), 1);
+        assert_eq!(gate_exit(Verdict::RequestChanges, true), 1);
     }
 
     #[test]

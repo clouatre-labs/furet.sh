@@ -20,6 +20,14 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Approve => "approve",
+            Verdict::RequestChanges => "request_changes",
+            Verdict::NeedsHuman => "needs_human",
+        }
+    }
+
     fn parse(s: &str) -> Option<Self> {
         match s {
             "approve" => Some(Verdict::Approve),
@@ -263,7 +271,8 @@ impl Policy {
     /// 2. `blocker_confirm` at/above `escalate_threshold` escalates the most
     ///    severe surviving finding by one step (capped at `issue`).
     /// 3. A routed risk area with a surviving finding at/above its
-    ///    `min_severity` yields that rule's verdict (request_changes).
+    ///    `min_severity` yields that rule's verdict (`request_changes` or
+    ///    `needs_human`).
     /// 4. `needs_human` at/above `needs_human_threshold` yields NEEDS_HUMAN.
     /// 5. Otherwise APPROVE.
     ///
@@ -302,10 +311,10 @@ impl Policy {
         }
         if let Some(a) = answers {
             if let Some(rule) = self.risk.get(a.risk_area.0.as_str())
-                && rule.verdict == Verdict::RequestChanges
+                && matches!(rule.verdict, Verdict::RequestChanges | Verdict::NeedsHuman)
                 && findings.iter().any(|f| f.severity >= rule.min_severity)
             {
-                return Verdict::RequestChanges;
+                return rule.verdict;
             }
             if a.needs_human >= self.needs_human_threshold {
                 return Verdict::NeedsHuman;
@@ -591,5 +600,50 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         );
         assert_eq!(policy.apply_gate(&mut findings, Some(&a)), Verdict::Approve);
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn risk_rule_honors_needs_human_and_request_changes() {
+        // Arrange: custom [risk] rules for ci (needs_human) and data (request_changes).
+        let text = r#"
+[policy]
+version = 1
+
+[risk]
+ci = { verdict = "needs_human", min_severity = "warning" }
+data = { verdict = "request_changes", min_severity = "suggestion" }
+"#;
+        let (policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
+        assert!(warnings.is_empty());
+
+        // Act & Assert: ci with Warning triggers NeedsHuman even with low needs_human score.
+        let mut ci_findings = vec![finding(Severity::Warning)];
+        let ci_answers = answers(RiskArea::Ci, 0.0, 0.0);
+        assert_eq!(
+            policy.apply_gate(&mut ci_findings, Some(&ci_answers)),
+            Verdict::NeedsHuman
+        );
+
+        // Act & Assert: ci with Info (below Warning) falls through to Approve.
+        let mut ci_info = vec![finding(Severity::Info)];
+        assert_eq!(
+            policy.apply_gate(&mut ci_info, Some(&ci_answers)),
+            Verdict::Approve
+        );
+
+        // Act & Assert: data with Suggestion triggers RequestChanges.
+        let mut data_findings = vec![finding(Severity::Suggestion)];
+        let data_answers = answers(RiskArea::Data, 0.0, 0.0);
+        assert_eq!(
+            policy.apply_gate(&mut data_findings, Some(&data_answers)),
+            Verdict::RequestChanges
+        );
+    }
+
+    #[test]
+    fn verdict_as_str_matches_snake_case_serialization() {
+        assert_eq!(Verdict::Approve.as_str(), "approve");
+        assert_eq!(Verdict::RequestChanges.as_str(), "request_changes");
+        assert_eq!(Verdict::NeedsHuman.as_str(), "needs_human");
     }
 }
