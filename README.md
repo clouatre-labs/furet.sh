@@ -69,7 +69,7 @@ warning  wf/todo-leftover  src/report.rs:41
 2 finding(s): warning=1, suggestion=1
 ```
 
-Layer 1 asks typed questions (risk area, needs-human, impact severity, blocker confirmation, plus one keep/drop/escalate question per Layer 0 finding) and returns probabilities; verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3). A keep-probability below `[gate] drop_threshold` drops the finding, at/above `escalate_threshold` escalates it one severity step (capped at issue), in between keeps it unchanged.
+Layer 1 asks typed questions (risk area, needs-human, impact severity, blocker confirmation, plus one keep/drop/escalate question per Layer 0 finding) and returns probabilities; verdicts and thresholds come from the policy table (`furet.toml`, see SPEC §8.3). Gate routing follows the model's explicit choice: a drop choice drops the finding, an escalate choice raises it one severity step (capped at issue), and a keep choice leaves it unchanged; `blocker_confirm` at/above `[gate] escalate_threshold` also escalates.
 
 ## Configuration
 

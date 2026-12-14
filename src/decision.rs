@@ -201,8 +201,8 @@ pub struct DecisionAnswers {
     pub idempotency_risk: f64,
     pub missing_dependency: f64,
     pub schedule_conflict: f64,
-    /// One decision per Layer 0 finding, in finding order (M3:
-    /// keep/drop/escalate wiring for `drop_threshold`). Empty when the run
+    /// One decision per Layer 0 finding, in finding order (gate
+    /// keep/drop/escalate routing on the model's explicit choice). Empty when the run
     /// had no findings or the envelope omitted the per-finding answers
     /// (in which case every finding is kept).
     pub finding_decisions: Vec<FindingDecision>,
