@@ -1,0 +1,3 @@
+[
+  { "rule_id": "parse/unknown-to-permissive", "severity": "warning", "file": "positive.ts" }
+]

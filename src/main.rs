@@ -245,9 +245,16 @@ fn rules_list() -> anyhow::Result<u8> {
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
+        // Per SPEC §7.3: `issue`-severity rules cannot be disabled without an
+        // explicit, commented policy override; lower severities can.
+        let override_status = if m.severity >= furet_cli::findings::Severity::Issue {
+            "explicit policy override required to disable"
+        } else {
+            "disallowable via policy"
+        };
         println!(
-            "{}\n  severity: {}\n  confidence: {}\n  {}\n  authority: {}",
-            m.id, m.severity, confidence, m.description, m.authority,
+            "{}\n  severity: {}\n  confidence: {}\n  override: {}\n  {}\n  authority: {}",
+            m.id, m.severity, confidence, override_status, m.description, m.authority,
         );
     }
     Ok(0)

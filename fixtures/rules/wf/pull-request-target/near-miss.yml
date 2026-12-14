@@ -1,0 +1,11 @@
+name: near-miss
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: make test

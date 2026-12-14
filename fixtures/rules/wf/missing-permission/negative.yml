@@ -1,0 +1,7 @@
+name: negative
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make build

@@ -1,0 +1,3 @@
+[
+  { "rule_id": "sec/hardcoded-secret", "severity": "issue", "file": "positive.js" }
+]

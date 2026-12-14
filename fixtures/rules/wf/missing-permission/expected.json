@@ -1,0 +1,3 @@
+[
+  { "rule_id": "wf/missing-permission", "severity": "issue", "file": "positive.yml" }
+]

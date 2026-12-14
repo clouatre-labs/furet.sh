@@ -1,0 +1,9 @@
+name: negative
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+jobs:
+  weekly:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make report
