@@ -1,7 +1,7 @@
 {
   "name": "count-mismatch",
   "wording_version": 2,
-  "risk_area": "other",
+  "risk_area": "none",
   "findings": [
     {
       "rule_id": "hygiene/oversize-file",

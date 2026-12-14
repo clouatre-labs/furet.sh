@@ -140,7 +140,7 @@ Transport verified against our production Clef client (clouatre-labs/decisions-j
 
 Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in `state`; the `questions` object contains only question specs because the API rejects extra keys): `needs_human` (noul; `"Should a human reviewer approve this diff before it merges?"`), plus one generated `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`.
 
-`risk_area` (`none`, `money`, `auth`, `ci`, `data`, `other`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
+`risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
 State: metadata-only summaries plus each file's added lines, redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
 

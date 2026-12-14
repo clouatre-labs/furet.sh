@@ -67,7 +67,7 @@ suggestion  parse/fail-open-cast  src/config.rs:41
 Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 ```
 
-`risk_area` (`none`, `money`, `auth`, `ci`, `data`, `other`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; `[risk]` rules and `[gate] needs_human_threshold` in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict.
+`risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; `[risk]` rules and `[gate] needs_human_threshold` in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict.
 
 ## Agent Contract
 
