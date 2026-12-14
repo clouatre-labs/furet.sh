@@ -38,9 +38,9 @@ enum Command {
         /// Review staged changes instead of the working tree.
         #[arg(long, default_value_t = false)]
         staged: bool,
-        /// Lowest severity that fails the run.
-        #[arg(long, value_enum, default_value = "issue")]
-        fail_on: SeverityArg,
+        /// Lowest severity that fails the run (overrides policy.fail_on).
+        #[arg(long, value_enum)]
+        fail_on: Option<SeverityArg>,
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         output: OutputFormat,
@@ -171,7 +171,7 @@ fn review(
     reference: Option<String>,
     base: Option<String>,
     staged: bool,
-    fail_on: SeverityArg,
+    fail_on: Option<SeverityArg>,
     output: OutputFormat,
     no_model: bool,
     policy_path: Option<PathBuf>,
@@ -253,12 +253,15 @@ fn review(
     if let Some(answers) = layer.answers() {
         println!("{}", policy.decision_line(answers, verdict));
     }
-    let fail_threshold: Severity = fail_on.into();
-    let severity_breach = report
-        .findings
-        .iter()
-        .any(|f| f.severity >= fail_threshold.max(policy.fail_on));
+    let fail_threshold = effective_fail_on(fail_on.map(Severity::from), policy.fail_on);
+    let severity_breach = report.findings.iter().any(|f| f.severity >= fail_threshold);
     Ok(gate_exit(verdict, severity_breach))
+}
+
+/// Effective `--fail-on` threshold: an explicit CLI flag overrides
+/// `policy.fail_on`; otherwise the policy default applies.
+fn effective_fail_on(cli: Option<Severity>, policy: Severity) -> Severity {
+    cli.unwrap_or(policy)
 }
 
 /// Gate exit code: a findings-severity breach or a NeedsHuman verdict both
@@ -274,7 +277,8 @@ fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::gate_exit;
+    use super::{effective_fail_on, gate_exit};
+    use furet_cli::findings::Severity;
     use furet_cli::policy::Verdict;
 
     #[test]
@@ -286,6 +290,28 @@ mod tests {
     fn severity_breach_exits_one_and_approve_exits_zero() {
         assert_eq!(gate_exit(Verdict::Approve, true), 1);
         assert_eq!(gate_exit(Verdict::Approve, false), 0);
+    }
+
+    #[test]
+    fn effective_fail_on_cli_overrides_policy_default() {
+        // Arrange: default policy requires Issue, CLI requests Warning.
+        let cli = Some(Severity::Warning);
+        let policy = Severity::Issue;
+        // Act
+        let effective = effective_fail_on(cli, policy);
+        // Assert
+        assert_eq!(effective, Severity::Warning);
+    }
+
+    #[test]
+    fn effective_fail_on_falls_back_to_policy_when_omitted() {
+        // Arrange: no CLI flag, policy requires Issue.
+        let cli = None;
+        let policy = Severity::Issue;
+        // Act
+        let effective = effective_fail_on(cli, policy);
+        // Assert
+        assert_eq!(effective, Severity::Issue);
     }
 }
 
