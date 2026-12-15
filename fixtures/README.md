@@ -67,7 +67,7 @@ records of known recall gaps, not silent passes.
 | `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-mongodb-url.ts` | sec/hardcoded-secret | caught |
-| `sec/hardcoded-secret/corpus-slack-token.js` | sec/hardcoded-secret | missed (no Slack-token pattern yet; known recall gap) |
+| `sec/hardcoded-secret/corpus-slack-token.js` | sec/hardcoded-secret | caught (checksum-invalid fixture is push-protection-safe) |
 | `sec/hardcoded-secret/corpus-jwt-two-segments.js` | sec/hardcoded-secret | missed (two-segment JWT is a negative case) |
 | `wf/missing-permission/corpus-gh-api.yml` | wf/missing-permission | caught |
 | `wf/missing-permission/corpus-read-only-permissions.yml` | wf/missing-permission | caught |
