@@ -24,6 +24,10 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // line (issue #106): prose quoting the header mid-line (runbooks,
         // comments) must not fire.
         r#"(?im)^[ \t]*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*$"#,
+        // Slack token (issue #106 recall gap): xox[abprs] + hyphenated
+        // segments; no checksum validation, so invalid-checksum fixtures
+        // still match while staying push-protection-safe.
+        r#"\b(xox[baprs]-[A-Za-z0-9]{10,12}-[A-Za-z0-9]{10,14}-[A-Za-z0-9]{16,})\b"#,
         // JWT: three base64url segments (header.payload.signature).
         r#"\b(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.+/=-]{10,})\b"#,
         // Database URL with inline credentials (.env-style).

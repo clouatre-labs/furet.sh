@@ -1,0 +1,10 @@
+# Recall sweep variant w5 (issue #114): inline `on: pull_request_target` trigger.
+on: pull_request_target
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: ./build.sh

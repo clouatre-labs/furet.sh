@@ -61,24 +61,39 @@ records of known recall gaps, not silent passes.
 | `num/percent-bounds/corpus-bps-valid.js` | num/percent-bounds | missed (in-bounds value: negative case) |
 | `num/percent-bounds/corpus-pct-boundary.ts` | num/percent-bounds | missed (boundary value is valid) |
 | `num/percent-bounds/corpus-bps-boundary.rs` | num/percent-bounds | missed (boundary value is valid) |
+| `num/percent-bounds/corpus-n1-typed-const.rs` | num/percent-bounds | caught (typed-const `: type` suffix, issue #114) |
+| sweep `n2_objlit.ts` (not landed) | num/percent-bounds | missed (TS object-literal bounds: known miss, deferred — regex-only scope) |
+| sweep `n3_cfg.toml` (not landed) | num/percent-bounds | missed (TOML outside `applies_numeric`: known miss by design) |
 | `num/constant-order-of-magnitude/corpus-wei-floor.sol` | num/constant-order-of-magnitude | caught |
 | `num/constant-order-of-magnitude/corpus-absurd-eth.ts` | num/constant-order-of-magnitude | caught |
 | `num/constant-order-of-magnitude/corpus-wei-negligible.sol` | num/constant-order-of-magnitude | missed (sub-5-digit noise guard) |
 | `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-mongodb-url.ts` | sec/hardcoded-secret | caught |
-| `sec/hardcoded-secret/corpus-slack-token.js` | sec/hardcoded-secret | missed (no Slack-token pattern yet; known recall gap) |
+| `sec/hardcoded-secret/corpus-slack-token.js` | sec/hardcoded-secret | caught (checksum-invalid fixture is push-protection-safe) |
 | `sec/hardcoded-secret/corpus-jwt-two-segments.js` | sec/hardcoded-secret | missed (two-segment JWT is a negative case) |
+| sweep `s3.json` (not landed) | sec/hardcoded-secret | delegated (JSON-embedded secrets: Betterleaks) |
+| sweep `s6.yml` (not landed) | sec/hardcoded-secret | delegated (unquoted YAML secrets: Betterleaks) |
 | `wf/missing-permission/corpus-gh-api.yml` | wf/missing-permission | caught |
 | `wf/missing-permission/corpus-read-only-permissions.yml` | wf/missing-permission | caught |
 | `wf/missing-permission/corpus-no-gh.yml` | wf/missing-permission | missed (no `gh` usage: negative case) |
+| `wf/missing-permission/corpus-w6-multiline-gh.yml` | wf/missing-permission | caught (bare indented `gh` line under `run: |`, issue #114) |
 | `wf/pull-request-target/corpus-refs-pull-head.yml` | wf/pull-request-target | caught |
 | `wf/pull-request-target/corpus-no-untrusted-checkout.yml` | wf/pull-request-target | missed (plain checkout: negative case) |
+| `wf/pull-request-target/corpus-w3-headref.yml` | wf/pull-request-target | caught (`head.ref`/`head.repo.full_name` forms, issue #114) |
+| `wf/pull-request-target/corpus-w4-ghcheckout.yml` | wf/pull-request-target | caught (`gh pr checkout` form, issue #114) |
+| `wf/pull-request-target/corpus-w5-inline.yml` | wf/pull-request-target | caught (inline `on:` trigger form, issue #114) |
 | `wf/cron-window/corpus-cron-4-fields.yml` | wf/cron-window | caught |
 | `wf/cron-window/corpus-cron-dom-dow.yml` | wf/cron-window | caught |
 | `wf/cron-window/corpus-cron-valid.yml` | wf/cron-window | missed (valid schedule: negative case) |
+| sweep `w1_injection.yml` (not landed) | — | delegated (workflow script injection: zizmor/actionlint) |
+| sweep `w2_unpinned.yml` (not landed) | — | delegated (unpinned third-party actions: zizmor/actionlint) |
+| sweep `w7_cron_feb31.yml` (not landed) | — | delegated (invalid cron dates: zizmor/actionlint) |
 | `wf/env-mismatch/corpus-env-staging.yml` | wf/env-mismatch | caught |
 | `wf/env-mismatch/corpus-env-declared.yml` | wf/env-mismatch | missed (declared environment: negative case) |
+| sweep `w11_env_expr.yml` (not landed) | wf/env-mismatch | missed (inline-map/expression environment: known miss, deferred — regex-only scope) |
+
+Rows marked `sweep … (not landed)` record issue #114 recall-sweep variants that no Layer 0 rule catches; they are documented here rather than landed as fixture files, because the gate runs `check()` on every file in a rule directory regardless of path applicability and some of these variants would fire there. Delegated rows are covered by specialized external tools, not Furet rules.
 
 ## `eval/` — decision-layer calibration corpus
 
