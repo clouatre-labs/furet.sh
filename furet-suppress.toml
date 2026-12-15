@@ -1,0 +1,18 @@
+# Accepted findings (furet-suppress.toml).
+# Created by `furet review --record`. Fingerprints cover rule id,
+# file path, and normalized message (not line number); re-record
+# to refresh entries after upgrades.
+[[findings]]
+fingerprint = "014d0abd0e6f9886"
+
+[[findings]]
+fingerprint = "093e8421a3c16a1f"
+
+[[findings]]
+fingerprint = "35cde3f3e2899a1f"
+
+[[findings]]
+fingerprint = "37935f12881673a3"
+
+[[findings]]
+fingerprint = "515ef5271954d0ce"
