@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
+
+//! Acceptance tracking: repo-root `furet-suppress.toml` (issue #90).
+//!
+//! A suppression is a fingerprint over rule id, file path, and a
+//! normalized message hash (line number deliberately excluded so a
+//! finding survives line drift). The file lists accepted findings with
+//! an optional human reason; `review --record` merges the current run's
+//! findings into it, sorted and deduplicated.
+
+use crate::findings::Finding;
+use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+
+/// The on-disk shape of `furet-suppress.toml`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SuppressFile {
+    #[serde(default)]
+    findings: Vec<SuppressedFinding>,
+}
+
+/// One accepted finding: its fingerprint plus an optional reason.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuppressedFinding {
+    pub fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Collapse all whitespace runs to single spaces and trim; fingerprints
+/// must not change when only surrounding formatting shifts.
+fn normalize_message(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Stable short fingerprint for a finding: 16 hex chars from a
+/// `DefaultHasher` over rule id, file path, and normalized message.
+/// The line number is excluded on purpose (line-drift survival) and the
+/// output is short/non-secret-shaped so the file itself never trips
+/// secret scanners (self-scan safety).
+pub fn fingerprint(rule_id: &str, file: &str, message: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    rule_id.hash(&mut hasher);
+    file.hash(&mut hasher);
+    normalize_message(message).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// Fingerprint for a full [`Finding`].
+pub fn fingerprint_finding(f: &Finding) -> String {
+    fingerprint(&f.rule_id, &f.file, &f.message)
+}
+
+/// Load `furet-suppress.toml` from the repo root (cwd). A missing file
+/// is a transparent no-op (`Ok(None)`); a corrupt file is a loud
+/// environment error (fail closed, exit 2 via main).
+pub fn load() -> anyhow::Result<Option<Vec<SuppressedFinding>>> {
+    let path = Path::new("furet-suppress.toml");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("suppress file not readable: {}: {e}", path.display()))?;
+    let parsed: SuppressFile = toml::from_str(&text)
+        .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))?;
+    Ok(Some(parsed.findings))
+}
+
+/// Merge `findings` into `path` (repo-root `furet-suppress.toml`),
+/// sorted by fingerprint and deduplicated. Existing entries and their
+/// reasons are preserved; only new fingerprints are appended.
+pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
+    let mut entries: Vec<SuppressedFinding> = if path.is_file() {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("suppress file not readable: {}: {e}", path.display()))?;
+        let parsed: SuppressFile = toml::from_str(&text)
+            .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))?;
+        parsed.findings
+    } else {
+        Vec::new()
+    };
+    for f in findings {
+        let fp = fingerprint_finding(f);
+        if !entries.iter().any(|e| e.fingerprint == fp) {
+            entries.push(SuppressedFinding {
+                fingerprint: fp,
+                reason: None,
+            });
+        }
+    }
+    entries.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
+    let file = SuppressFile { findings: entries };
+    let body = toml::to_string_pretty(&file)?;
+    let header = "# Accepted findings (furet-suppress.toml).\n\
+                  # Created by `furet review --record`. Fingerprints cover rule id,\n\
+                  # file path, and normalized message (not line number); re-record\n\
+                  # to refresh entries after upgrades.\n";
+    std::fs::write(path, format!("{header}{body}"))?;
+    Ok(())
+}
+
+/// Filter `findings` against loaded suppressions; returns the kept
+/// findings and the suppressed count.
+pub fn apply(findings: Vec<Finding>, suppressions: &[SuppressedFinding]) -> (Vec<Finding>, usize) {
+    let total = findings.len();
+    let kept: Vec<Finding> = findings
+        .into_iter()
+        .filter(|f| {
+            let fp = fingerprint_finding(f);
+            !suppressions.iter().any(|s| s.fingerprint == fp)
+        })
+        .collect();
+    let suppressed = total - kept.len();
+    (kept, suppressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SuppressedFinding, apply, fingerprint, fingerprint_finding, load, merge_and_save};
+    use crate::findings::{Confidence, Finding, Origin, Severity};
+    use std::path::PathBuf;
+
+    fn sample(line: u32, message: &str) -> Finding {
+        Finding {
+            rule_id: "sec/hardcoded-secret".to_string(),
+            severity: Severity::Issue,
+            confidence: Confidence::High,
+            file: "secret.py".to_string(),
+            line,
+            message: message.to_string(),
+            remediation: "rotate it".to_string(),
+            authority: "https://example.invalid".to_string(),
+            origin: Origin::Rule,
+        }
+    }
+
+    #[test]
+    fn fingerprint_ignores_line_and_whitespace_drift() {
+        // Arrange: two findings differing only by line and internal whitespace.
+        let a = fingerprint_finding(&sample(10, "found api key 0123…[32 chars redacted]"));
+        let b = fingerprint_finding(&sample(99, "found  api key \t 0123…[32 chars redacted]"));
+        // Act + Assert: same fingerprint; different message still differs.
+        assert_eq!(a, b);
+        assert_ne!(
+            a,
+            fingerprint_finding(&sample(10, "found api key 9999…[32 chars redacted]"))
+        );
+    }
+
+    #[test]
+    fn fingerprint_is_short_hex_not_secret_shaped() {
+        // Arrange: a typical finding.
+        // Act
+        let fp = fingerprint("sec/hardcoded-secret", "secret.py", "msg");
+        // Assert: 16 lowercase hex chars — no secret-shaped run, safe for self-scan.
+        assert_eq!(fp.len(), 16);
+        assert!(fp.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn load_missing_file_is_noop_and_corrupt_file_is_error() {
+        // Arrange: a temp dir without (then with) a corrupt suppress file.
+        let dir = std::env::temp_dir().join(format!("furet-suppress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        // Act + Assert: missing file is a no-op.
+        assert!(load().unwrap().is_none());
+        std::fs::write("furet-suppress.toml", "not [ valid toml").unwrap();
+        // Act + Assert: corrupt file is a loud error (fail closed).
+        assert!(load().is_err());
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_and_save_sorts_dedups_and_preserves_reasons() {
+        // Arrange: temp dir, one pre-existing entry with a reason, two findings.
+        let dir = std::env::temp_dir().join(format!("furet-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path: PathBuf = dir.join("furet-suppress.toml");
+        let known = fingerprint("sec/hardcoded-secret", "secret.py", "found api key");
+        std::fs::write(
+            &path,
+            format!("[[findings]]\nfingerprint = \"{known}\"\nreason = \"accepted by owner\"\n"),
+        )
+        .unwrap();
+        let findings = vec![sample(1, "found api key"), sample(2, "found other")];
+        // Act
+        merge_and_save(&path, &findings).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        // Assert: sorted fingerprints, no duplicate for the known entry, reason kept.
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        let entries = parsed["findings"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        let fps: Vec<&str> = entries
+            .iter()
+            .map(|e| e["fingerprint"].as_str().unwrap())
+            .collect();
+        assert!(fps.windows(2).all(|w| w[0] < w[1]));
+        assert!(text.contains("accepted by owner"));
+        assert_eq!(entries[0]["fingerprint"].as_str(), Some(known.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_filters_suppressed_and_counts_rest() {
+        // Arrange: two findings, one already accepted.
+        let f1 = sample(1, "found api key");
+        let f2 = sample(2, "found other");
+        let sup = vec![SuppressedFinding {
+            fingerprint: fingerprint_finding(&f1),
+            reason: None,
+        }];
+        // Act
+        let (kept, suppressed) = apply(vec![f1, f2], &sup);
+        // Assert: the accepted finding is gone, the other stays, count is exact.
+        assert_eq!(suppressed, 1);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].message, "found other");
+    }
+}

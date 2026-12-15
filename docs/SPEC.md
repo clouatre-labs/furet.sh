@@ -179,6 +179,8 @@ furet review [REFERENCE]     Find defects in the working tree (default), staged 
   --output <text|json|sarif> Output format (default: text)
   --no-model                 Force Layer 0 only
   --policy <PATH>            Policy table override
+  --record                   Merge the run's findings into furet-suppress.toml (accepted findings; gate still applies)
+  --no-suppress              Disable furet-suppress.toml filtering for this run
 
 furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."
   --fail-on <SEV>            Same semantics as review
@@ -216,6 +218,7 @@ With `--output json` on `review` or `scan`, stdout is a single self-contained JS
 
 - Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
 - Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `risk_area`, and `needs_human` (omitted when Layer 1 did not run).
+- Acceptance tracking (present on `review` only when > 0 findings were suppressed): `suppressed` (integer count of findings filtered out by `furet-suppress.toml`); suppressed findings never appear in `findings` and never fail the gate.
 - SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
 ## 10. Configuration
@@ -230,6 +233,15 @@ Zero configuration for the default experience. Optional files:
   ```
 
   Missing, empty, or unparsable `.furet/environments.toml` is a no-op (never an error).
+- **`furet-suppress.toml`** (accepted findings for `review`): list of fingerprints with optional reasons:
+
+  ```toml
+  [[findings]]
+  fingerprint = "0123456789abcdef"
+  reason = "accepted by owner"
+  ```
+
+  A fingerprint covers rule id, file path, and a normalized message hash (whitespace collapsed); the line number is excluded so an accepted finding survives line drift. A missing file is a transparent no-op; a corrupt file is a loud environment error (exit 2). `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record to refresh entries after upgrades. Suppressed findings never fail the gate, never reach the Layer 1 call (which is skipped when no findings remain), and are counted in the stderr footer (`N finding(s) suppressed (furet-suppress.toml)`) and the JSON `meta.suppressed` field — never silently dropped.
 
 Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
