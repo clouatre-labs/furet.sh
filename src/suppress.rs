@@ -3,16 +3,16 @@
 
 //! Acceptance tracking: repo-root `furet-suppress.toml` (issue #90).
 //!
-//! A suppression is a fingerprint over rule id, file path, and a
-//! normalized message hash (line number deliberately excluded so a
-//! finding survives line drift). The file lists accepted findings with
-//! an optional human reason; `review --record` merges the current run's
-//! findings into it, sorted and deduplicated.
+//! A suppression is an FNV-1a fingerprint over rule id, file path, line
+//! number, and a normalized message hash (issue #100: the line is
+//! included so one suppression can never cross-out identical findings on
+//! different lines of the same file). The file lists accepted findings
+//! with an optional human reason; `review --record` merges the current
+//! run's findings into it, sorted and deduplicated; entries that no
+//! longer match any finding are reported as stale.
 
 use crate::findings::Finding;
 use serde::{Deserialize, Serialize};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 /// The on-disk shape of `furet-suppress.toml`.
@@ -36,22 +36,36 @@ fn normalize_message(message: &str) -> String {
     message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Stable short fingerprint for a finding: 16 hex chars from a
-/// `DefaultHasher` over rule id, file path, and normalized message.
-/// The line number is excluded on purpose (line-drift survival) and the
-/// output is short/non-secret-shaped so the file itself never trips
-/// secret scanners (self-scan safety).
-pub fn fingerprint(rule_id: &str, file: &str, message: &str) -> String {
-    let mut hasher = DefaultHasher::new();
-    rule_id.hash(&mut hasher);
-    file.hash(&mut hasher);
-    normalize_message(message).hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+/// Hand-rolled FNV-1a 64-bit hash (issue #100): stable across runs and
+/// platforms, with no `DefaultHasher` algorithm-drift dependency.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Stable short fingerprint for a finding: 16 hex chars from FNV-1a over
+/// rule id, file path, line number, and normalized message. The output
+/// is short/non-secret-shaped so the file itself never trips secret
+/// scanners (self-scan safety).
+pub fn fingerprint(rule_id: &str, file: &str, line: u32, message: &str) -> String {
+    let mut data = Vec::new();
+    data.extend_from_slice(rule_id.as_bytes());
+    data.push(0);
+    data.extend_from_slice(file.as_bytes());
+    data.push(0);
+    data.extend_from_slice(&line.to_le_bytes());
+    data.push(0);
+    data.extend_from_slice(normalize_message(message).as_bytes());
+    format!("{:016x}", fnv1a(&data))
 }
 
 /// Fingerprint for a full [`Finding`].
 pub fn fingerprint_finding(f: &Finding) -> String {
-    fingerprint(&f.rule_id, &f.file, &f.message)
+    fingerprint(&f.rule_id, &f.file, f.line, &f.message)
 }
 
 /// Load `furet-suppress.toml` from the repo root (issue #99: resolved via
@@ -97,8 +111,9 @@ pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
     let body = toml::to_string_pretty(&file)?;
     let header = "# Accepted findings (furet-suppress.toml).\n\
                   # Created by `furet review --record`. Fingerprints cover rule id,\n\
-                  # file path, and normalized message (not line number); re-record\n\
-                  # to refresh entries after upgrades.\n";
+                  # file path, line number, and normalized message (FNV-1a); a\n\
+                  # moved finding no longer matches, so re-record to refresh\n\
+                  # entries after upgrades or line shifts.\n";
     std::fs::write(path, format!("{header}{body}"))?;
     Ok(())
 }
@@ -118,9 +133,26 @@ pub fn apply(findings: Vec<Finding>, suppressions: &[SuppressedFinding]) -> (Vec
     (kept, suppressed)
 }
 
+/// Suppression entries matching none of `findings`: stale acceptances
+/// that should be re-recorded or removed (issue #100).
+pub fn stale_entries<'a>(
+    findings: &[Finding],
+    suppressions: &'a [SuppressedFinding],
+) -> Vec<&'a SuppressedFinding> {
+    let current: std::collections::HashSet<String> =
+        findings.iter().map(fingerprint_finding).collect();
+    suppressions
+        .iter()
+        .filter(|s| !current.contains(&s.fingerprint))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SuppressedFinding, apply, fingerprint, fingerprint_finding, load, merge_and_save};
+    use super::{
+        SuppressedFinding, apply, fingerprint, fingerprint_finding, load, merge_and_save,
+        stale_entries,
+    };
     use crate::findings::{Confidence, Finding, Origin, Severity};
     use std::path::PathBuf;
 
@@ -139,12 +171,17 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_ignores_line_and_whitespace_drift() {
-        // Arrange: two findings differing only by line and internal whitespace.
+    fn fingerprint_distinguishes_lines_and_normalizes_whitespace() {
+        // Arrange: two findings identical except internal whitespace, plus
+        // the same message on a different line (the cross-suppression bug
+        // #100 fixes).
         let a = fingerprint_finding(&sample(10, "found api key 0123…[32 chars redacted]"));
-        let b = fingerprint_finding(&sample(99, "found  api key \t 0123…[32 chars redacted]"));
-        // Act + Assert: same fingerprint; different message still differs.
+        let b = fingerprint_finding(&sample(10, "found  api key \t 0123…[32 chars redacted]"));
+        let moved = fingerprint_finding(&sample(99, "found api key 0123…[32 chars redacted]"));
+        // Act + Assert: whitespace drift keeps the fingerprint; a line
+        // change yields a distinct fingerprint (fail closed on drift).
         assert_eq!(a, b);
+        assert_ne!(a, moved);
         assert_ne!(
             a,
             fingerprint_finding(&sample(10, "found api key 9999…[32 chars redacted]"))
@@ -155,7 +192,7 @@ mod tests {
     fn fingerprint_is_short_hex_not_secret_shaped() {
         // Arrange: a typical finding.
         // Act
-        let fp = fingerprint("sec/hardcoded-secret", "secret.py", "msg");
+        let fp = fingerprint("sec/hardcoded-secret", "secret.py", 3, "msg");
         // Assert: 16 lowercase hex chars — no secret-shaped run, safe for self-scan.
         assert_eq!(fp.len(), 16);
         assert!(fp.chars().all(|c| c.is_ascii_hexdigit()));
@@ -185,7 +222,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path: PathBuf = dir.join("furet-suppress.toml");
-        let known = fingerprint("sec/hardcoded-secret", "secret.py", "found api key");
+        let known = fingerprint("sec/hardcoded-secret", "secret.py", 1, "found api key");
         std::fs::write(
             &path,
             format!("[[findings]]\nfingerprint = \"{known}\"\nreason = \"accepted by owner\"\n"),
@@ -224,5 +261,27 @@ mod tests {
         assert_eq!(suppressed, 1);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].message, "found other");
+    }
+
+    #[test]
+    fn stale_entries_reports_entries_matching_no_current_finding() {
+        // Arrange: one current finding, one accepted entry for it, one
+        // entry whose fingerprint matches nothing (stale).
+        let f1 = sample(1, "found api key");
+        let sup = vec![
+            SuppressedFinding {
+                fingerprint: fingerprint_finding(&f1),
+                reason: None,
+            },
+            SuppressedFinding {
+                fingerprint: "deadbeefdeadbeef".to_string(),
+                reason: Some("old acceptance".to_string()),
+            },
+        ];
+        // Act
+        let stale = stale_entries(std::slice::from_ref(&f1), &sup);
+        // Assert: only the unmatched entry is stale.
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].fingerprint, "deadbeefdeadbeef");
     }
 }

@@ -118,7 +118,7 @@ fn review_corrupt_suppress_file_fails_loudly_with_exit_two() {
 }
 
 #[test]
-fn review_suppression_survives_line_drift_above_the_finding() {
+fn review_line_drift_invalidates_suppression_and_reports_it_stale() {
     // Arrange: record the secret finding, then shift its line by editing
     // lines above it and committing the shift.
     let dir = git_repo_with_branch_secret();
@@ -153,16 +153,25 @@ fn review_suppression_survives_line_drift_above_the_finding() {
         .current_dir(&dir)
         .output()
         .expect("re-run furet review");
-    // Assert: the finding moved lines but the fingerprint held — exit 0.
+    // Assert (inverted semantics, issue #100): the fingerprint is
+    // line-inclusive, so the moved finding is NOT suppressed — the gate
+    // fails again (fail closed) and the old entry is reported as stale.
     assert_eq!(
         out.status.code(),
-        Some(0),
+        Some(1),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr
+            .contains("1 stale suppression(s) in furet-suppress.toml no longer match any finding"),
+        "stderr: {stderr}"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let parsed: serde_json::Value =
         serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
-    assert_eq!(parsed["suppressed"], 1);
+    assert!(parsed.get("suppressed").is_none());
+    assert_eq!(parsed["summary"]["total"], 1);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -185,7 +185,18 @@ fn review(
         suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
     }
     let (mut findings, suppressed) = match &suppressions {
-        Some(list) => suppress::apply(findings, list),
+        Some(list) => {
+            // Issue #100: report acceptances that no longer match any
+            // finding so stale entries are never silently kept.
+            let stale = suppress::stale_entries(&findings, list);
+            if !stale.is_empty() {
+                eprintln!(
+                    "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
+                    stale.len()
+                );
+            }
+            suppress::apply(findings, list)
+        }
         None => (findings, 0),
     };
     if suppressed > 0 {
