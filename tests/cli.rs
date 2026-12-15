@@ -823,7 +823,11 @@ fn review_deletion_only_edit_does_not_resurrect_pre_existing_issue() {
     .unwrap();
     assert!(run_git(&dir, &["add", "-A"]));
     assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]));
-    fs::write(dir.join("metrics.py"), format!("percent = {out_of_bounds}\n")).unwrap();
+    fs::write(
+        dir.join("metrics.py"),
+        format!("percent = {out_of_bounds}\n"),
+    )
+    .unwrap();
     assert!(run_git(&dir, &["add", "-A"]));
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
