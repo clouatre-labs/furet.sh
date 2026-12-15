@@ -30,9 +30,13 @@ fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
     }
 }
 
-/// `identifier = 12345` style assignments (also `:=` and Go `:=`).
-static ASSIGNMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\w+)\s*=\s*(-?\d[\d_]*)").expect("valid regex"));
+/// `identifier = 12345` style assignments (also `:=` and Go `:=`). The
+/// optional `: type` suffix lets typed constants (`pub const MAX_FEE_BPS:
+/// u16 = 15_000`, issue #114) capture the constant name in group 1
+/// instead of the type name.
+static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\w+)\s*(?::\s*[\w:<>]+)?\s*=\s*(-?\d[\d_]*)").expect("valid regex")
+});
 
 /// Integer literals with `_` separators allowed; `\b` keeps hex `0x…` out
 /// (no word boundary between `x` and the first digit).

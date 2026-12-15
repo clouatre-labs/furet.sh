@@ -1,0 +1,12 @@
+# Near-miss (issue #114): the event is `pull_request_targeted`, not
+# `pull_request_target`; the word boundary must keep the trigger silent.
+on:
+  pull_request_targeted:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/1/head
+      - run: make test

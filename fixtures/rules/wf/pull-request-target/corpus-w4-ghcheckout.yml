@@ -1,0 +1,13 @@
+# Recall sweep variant w4 (issue #114): CLI checkout of PR-head code under a pull_request_target workflow.
+on:
+  pull_request_target:
+permissions:
+  pull-requests: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh pr checkout ${{ github.event.pull_request.number }} && make test
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

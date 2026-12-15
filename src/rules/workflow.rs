@@ -33,8 +33,14 @@ fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
 /// Flag `gh pr` / `gh api` usage without a least-privilege permissions block.
 pub struct MissingPermission;
 
-static GH_WRITE_USAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?im)^\s*(?:-\s*)?run:.*\bgh (pr|api)\b").expect("valid regex"));
+static GH_WRITE_USAGE: LazyLock<Regex> = LazyLock::new(|| {
+    // Two shapes: `gh` on the same line as `run:` (single-line step), or a
+    // bare indented `gh` line (multiline `run: |` block, issue #114). A
+    // full-line comment can never match: `#` or `- #` breaks the leading
+    // whitespace/`-` prefix (issue #110 guard semantics).
+    Regex::new(r"(?im)^[ \t]*(?:-[ \t]*)?run:.*\bgh (pr|api)\b|^[ \t]+(?:-[ \t]*)?gh (pr|api)\b")
+        .expect("valid regex")
+});
 
 static PERMISSIONS_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?im)^\s*permissions:").expect("valid regex"));
@@ -89,11 +95,25 @@ impl Rule for MissingPermission {
 /// Flag `pull_request_target` jobs that check out and execute PR-head code.
 pub struct PullRequestTarget;
 
-static PR_TARGET_TRIGGER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^\s*pull_request_target\s*:").expect("valid regex"));
+static PR_TARGET_TRIGGER: LazyLock<Regex> = LazyLock::new(|| {
+    // Block form (`pull_request_target:` key) or inline form (`on:
+    // pull_request_target`, issue #114). The `\b` keeps the near-miss
+    // `pull_request_targeted:` from matching; commented lines never match
+    // because `#` breaks the leading whitespace prefix (issue #110).
+    Regex::new(r"(?im)^[ \t]*pull_request_target[ \t]*:|^[ \t]*on:[ \t]+pull_request_target\b")
+        .expect("valid regex")
+});
 
 static UNTRUSTED_CHECKOUT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"refs/pull/.*/head|github\.event\.pull_request\.head\.sha").expect("valid regex")
+    // Untrusted-code checkout shapes: the refs/pull/*/head ref, the PR-head
+    // SHA, the PR-head branch ref, the PR-head fork repository, or the `gh
+    // pr checkout` CLI form (issue #114). The comment guard in check()
+    // covers every alternative: it inspects the whole line prefix before
+    // the match, independent of which alternative fired.
+    Regex::new(
+        r"refs/pull/.*/head|github\.event\.pull_request\.head\.sha|github\.event\.pull_request\.head\.ref|github\.event\.pull_request\.head\.repo\.full_name|\bgh\s+pr\s+checkout\b",
+    )
+    .expect("valid regex")
 });
 
 static RUN_STEP: LazyLock<Regex> =
