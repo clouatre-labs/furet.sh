@@ -1,0 +1,11 @@
+name: trailing-comment
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }} # legacy pin, kept intentionally
+      - run: make test

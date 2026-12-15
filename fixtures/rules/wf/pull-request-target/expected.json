@@ -1,1 +1,1 @@
-{ "severity": "issue", "findings": ["positive.yml", "corpus-refs-pull-head.yml"] }
+{ "severity": "issue", "findings": ["positive.yml", "corpus-refs-pull-head.yml", "positive-trailing-comment.yml"] }

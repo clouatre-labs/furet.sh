@@ -130,6 +130,16 @@ impl Rule for PullRequestTarget {
         let Some(checkout) = UNTRUSTED_CHECKOUT.find(content) else {
             return Vec::new();
         };
+        // A match on a commented-out line (issue #110) is not evidence:
+        // only fire when real code precedes the match on its line. A
+        // trailing comment after a real checkout call still fires.
+        let line_start = content[..checkout.start()].rfind('\n').map_or(0, |i| i + 1);
+        let is_commented = content[line_start..checkout.start()]
+            .trim_start()
+            .starts_with('#');
+        if is_commented {
+            return Vec::new();
+        }
         if !RUN_STEP.is_match(content) {
             return Vec::new();
         }
