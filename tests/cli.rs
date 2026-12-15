@@ -776,7 +776,7 @@ fn review_trigger_only_change_fires_pull_request_target() {
     let dir = fresh_git_repo();
     let wf = |trigger: &str| {
         format!(
-            "name: ci\non:\n  {trigger}:\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n      - run: make test\n"
+            "name: ci\non:\n  {trigger}:\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n      - run: make test\n"
         )
     };
     fs::create_dir_all(dir.join(".github/workflows")).unwrap();
