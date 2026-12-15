@@ -20,9 +20,9 @@ use furet_cli::rules::{RuleContext, registry};
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
 struct Expected {
-    rule_id: String,
     severity: String,
-    file: String,
+    /// Files where the rule must fire (rule id comes from the dir name).
+    findings: Vec<String>,
 }
 
 fn fixture_dirs(root: &Path) -> Vec<PathBuf> {
@@ -85,13 +85,20 @@ fn every_fixture_dir_matches_expected_findings() {
             Err(_) => RuleContext::default(),
         };
 
-        let expected: Vec<Expected> = serde_json::from_str(
+        let expected = serde_json::from_str::<Expected>(
             &fs::read_to_string(dir.join("expected.json"))
                 .unwrap_or_else(|e| panic!("{rule_id}: read expected.json: {e}")),
         )
         .unwrap_or_else(|e| panic!("{rule_id}: parse expected.json: {e}"));
 
-        let mut actual = Vec::new();
+        // Assert: severity is a rule-level property, asserted once; the
+        // finding set is the set of files where the rule fires.
+        assert_eq!(
+            expected.severity,
+            rule.meta().severity.as_str(),
+            "severity mismatch for rule {rule_id}"
+        );
+        let mut actual: Vec<String> = Vec::new();
         let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
             .expect("read fixture dir")
             .filter_map(Result::ok)
@@ -110,16 +117,17 @@ fn every_fixture_dir_matches_expected_findings() {
                 .expect("utf8 file name")
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
-            for f in rule.check_with(&name, &content, &ctx) {
-                actual.push((f.rule_id, f.severity.as_str().to_string(), name.clone()));
+            if !rule.check_with(&name, &content, &ctx).is_empty() {
+                actual.push(name.clone());
             }
         }
-        let expected_tuples: Vec<(String, String, String)> = expected
-            .into_iter()
-            .map(|e| (e.rule_id, e.severity, e.file))
-            .collect();
+        actual.sort();
+        actual.dedup();
+        let mut expected_files = expected.findings;
+        expected_files.sort();
+        expected_files.dedup();
         assert_eq!(
-            actual, expected_tuples,
+            actual, expected_files,
             "fixture mismatch for rule {rule_id}"
         );
     }

@@ -1,3 +1,1 @@
-[
-  { "rule_id": "wf/cron-window", "severity": "warning", "file": "positive.yml" }
-]
+{ "severity": "warning", "findings": ["positive.yml"] }

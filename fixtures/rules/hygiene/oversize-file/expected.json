@@ -1,3 +1,1 @@
-[
-  { "rule_id": "hygiene/oversize-file", "severity": "suggestion", "file": "positive.txt" }
-]
+{ "severity": "suggestion", "findings": ["positive.txt"] }
