@@ -532,3 +532,354 @@ fn review_diff_mode_reports_only_added_lines_not_context_lines() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Run git in `dir`, asserting success.
+fn run_git(dir: &std::path::Path, args: &[&str]) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run git")
+        .status
+        .success()
+}
+
+/// Create an empty temp git repo (branch `main`, hooks disabled) with one
+/// empty base commit so staged diffs have a HEAD to diff against.
+fn fresh_git_repo() -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "furet-issue105-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(".no-hooks")).expect("create repo dir");
+    for args in [
+        ["init", "-b", "main"].as_slice(),
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["config", "core.hookspath", ".no-hooks"],
+        &["add", "-A"],
+        &["commit", "--no-gpg-sign", "-m", "base", "--allow-empty"],
+    ] {
+        assert!(run_git(&dir, args), "git {args:?} failed");
+    }
+    dir
+}
+
+fn review_staged_json(dir: &PathBuf) -> (i32, String, String) {
+    let out = bin()
+        .args(["review", "--staged", "--no-model", "--output", "json"])
+        .current_dir(dir)
+        .output()
+        .expect("run furet review");
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+#[test]
+fn review_finds_secrets_under_real_a_and_b_directories() {
+    // Arrange: real top-level `a/` and `b/` directories (issue #105): the
+    // pinned diff prefixes must never be stripped from bare -z paths.
+    let dir = fresh_git_repo();
+    fs::create_dir_all(dir.join("a")).unwrap();
+    fs::create_dir_all(dir.join("b")).unwrap();
+    fs::write(
+        dir.join("a/k.py"),
+        "api_key = \"0123456789abcdef0123456789abc001\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b/k.py"),
+        "api_key = \"0123456789abcdef0123456789abc002\"\n",
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: both files reviewed (no silent file_content miss).
+    assert_eq!(code, 1, "stderr: {stderr}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let files: Vec<&str> = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert!(files.contains(&"a/k.py"), "files: {files:?}");
+    assert!(files.contains(&"b/k.py"), "files: {files:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_matches_space_tab_quote_and_non_ascii_paths() {
+    // Arrange: paths with a space, a tab, a double quote (C-quoted by git
+    // in +++ lines) and non-ASCII bytes (raw under quotePath=false).
+    let dir = fresh_git_repo();
+    let secret = |n: &str| format!("api_key = \"0123456789abcdef0123456789abc0{n}\"\n");
+    fs::write(dir.join("file with space.py"), secret("31")).unwrap();
+    fs::write(dir.join("tab\tname.py"), secret("32")).unwrap();
+    fs::write(dir.join("quote\"d.py"), secret("33")).unwrap();
+    fs::write(dir.join("r\u{e9}sum\u{e9}.py"), secret("34")).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: every odd path joined its hunks and produced a finding.
+    assert_eq!(code, 1, "stderr: {stderr}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let files: Vec<&str> = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files.len(), 4, "files: {files:?}");
+    for expected in [
+        "file with space.py",
+        "tab\tname.py",
+        "quote\"d.py",
+        "r\u{e9}sum\u{e9}.py",
+    ] {
+        assert!(
+            files.contains(&expected),
+            "missing {expected:?} in {files:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_whole_file_rule_fires_when_file_grows_past_threshold() {
+    // Arrange: base commits a 10-line file; the change grows it past the
+    // 400-line threshold. The added range covers only the tail, but the
+    // whole-file hygiene rule anchors at line 1 (issue #105).
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("big.rs"),
+        (0..10)
+            .map(|i| format!("let v{i} = {i};\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]));
+    let grown: String = (0..1001).map(|i| format!("let w{i} = {i};\n")).collect();
+    fs::write(dir.join("big.rs"), grown).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: oversize-file fires despite line 1 being outside added ranges.
+    assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}"); // Suggestion < issue default
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let rules: Vec<&str> = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule_id"].as_str().unwrap())
+        .collect();
+    assert!(rules.contains(&"hygiene/oversize-file"), "rules: {rules:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_line_scoped_rules_stay_filtered_on_grown_file() {
+    // Arrange: near-miss for the whole-file exemption — the grown file
+    // also carries an untouched secret on line 1 (below the added tail).
+    let dir = fresh_git_repo();
+    let mut body = String::from("api_key = \"0123456789abcdef0123456789abc099\"\n");
+    body.push_str(
+        &(0..9)
+            .map(|i| format!("let v{i} = {i};\n"))
+            .collect::<String>(),
+    );
+    fs::write(dir.join("mixed.rs"), body).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]));
+    let grown: String =
+        std::iter::once("api_key = \"0123456789abcdef0123456789abc099\"\n".to_string())
+            .chain((0..1000).map(|i| format!("let w{i} = {i};\n")))
+            .collect();
+    fs::write(dir.join("mixed.rs"), grown).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, _stderr) = review_staged_json(&dir);
+    // Assert: the pre-existing secret (line 1) stays filtered.
+    assert_eq!(code, 0, "stdout: {stdout}");
+    assert!(!stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_rename_only_into_workflows_is_reviewed() {
+    // Arrange: a violating workflow committed at the root, then renamed
+    // (R100, no content hunks) into .github/workflows/ (issue #105).
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("wf.yml"),
+        "name: deploy\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh pr merge 1\n",
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "wf"]));
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    assert!(run_git(&dir, &["mv", "wf.yml", ".github/workflows/wf.yml"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: the rename-only diff still surfaces the violation at dst.
+    assert_eq!(code, 1, "stderr: {stderr}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let findings = parsed["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["rule_id"] == "wf/missing-permission"
+                && f["file"] == ".github/workflows/wf.yml"),
+        "findings: {findings:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_nul_byte_file_is_still_reviewed() {
+    // Arrange: a file whose added content contains a NUL byte; git marks
+    // it binary (no hunks) but it must still be read as text (issue #105).
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("nul.py"),
+        "api_key = \"0123456789abcdef0123456789abc044\"\n\0\n",
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: reviewed in full, not skipped as binary.
+    assert_eq!(code, 1, "stderr: {stderr}");
+    assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_closed_stdout_pipe_exits_zero_not_panic() {
+    // Arrange: a diff with enough findings to exceed the pipe buffer, so
+    // the report write hits EPIPE after `head -c 1` exits (issue #105).
+    let dir = fresh_git_repo();
+    let many: String = (0..600)
+        .map(|i| format!("api_key = \"0123456789abcdef0123456789{i:03}\"\n"))
+        .collect();
+    fs::write(dir.join("many.py"), many).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    let bin_path = env!("CARGO_BIN_EXE_furet");
+    let script = format!("set -o pipefail; '{bin_path}' review --staged --no-model | head -c 1");
+    // Act
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .current_dir(&dir)
+        .output()
+        .expect("run pipeline");
+    // Assert: clean exit 0; a panic would surface as exit 101 via pipefail.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_does_not_follow_symlinks_outside_the_tree() {
+    // Arrange: a plain (non-repo) dir with a symlinked directory and a
+    // symlinked file pointing outside, both holding secrets (issue #105).
+    let outside = std::env::temp_dir().join(format!("furet-symlink-out-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("evil.py"),
+        "api_key = \"0123456789abcdef0123456789abc055\"\n",
+    )
+    .unwrap();
+    fs::write(
+        outside.join("evil2.py"),
+        "api_key = \"0123456789abcdef0123456789abc056\"\n",
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("furet-symlink-in-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("clean.py"), "clean = true\n").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, dir.join("linkdir")).unwrap();
+        std::os::unix::fs::symlink(outside.join("evil2.py"), dir.join("linkfile.py")).unwrap();
+    }
+    // Act
+    let out = bin()
+        .args(["scan", dir.to_str().unwrap(), "--output", "json"])
+        .output()
+        .expect("run furet scan");
+    // Assert: nothing from outside the tree leaked into the report.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("evil"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn policy_validate_warns_on_bare_string_fail_on() {
+    // Arrange: [gate] fail_on as a bare string instead of an array.
+    let dir = fresh_git_repo();
+    fs::write(dir.join("furet.toml"), "[gate]\nfail_on = \"issue\"\n").unwrap();
+    // Act
+    let out = bin()
+        .args(["policy", "validate"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet policy validate");
+    // Assert: warning names the key; the run is not silently defaulted.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("fail_on"), "stderr: {stderr}");
+    assert!(stderr.contains("array"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_with_diff_noprefix_config_still_finds_secrets() {
+    // Arrange: #104 change gate — diff.noprefix=true must not corrupt the
+    // explicit-prefix output shape.
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("secret.py"),
+        "api_key = \"0123456789abcdef0123456789abc077\"\n",
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["config", "diff.noprefix", "true"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert
+    assert_eq!(code, 1, "stderr: {stderr}");
+    assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}

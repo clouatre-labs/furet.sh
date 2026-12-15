@@ -121,7 +121,7 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 | **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |
 | **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` | M0, done. Gates Layer 1 |
 
-Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one.
+Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. Whole-file rules (the `hygiene/*` family) are exempt: their findings anchor at line 1 and fire whenever the file is part of the diff (#105). Files whose diff carries no line hunks (pure renames, mode-only or binary changes) are also reviewed in full, since there is no added-range evidence to narrow to. Untracked files are out of review scope: `review` only sees paths named by `git diff`, while `scan` covers tracked plus untracked-but-not-ignored files. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one, never following symlinks.
 
 ### 7.3 Rule contract
 
@@ -144,7 +144,7 @@ Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in
 
 `risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
-State: metadata-only summaries plus each file's added lines, redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
+State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
 
 ### 8.3 Policy table (furet.toml, versioned)
 

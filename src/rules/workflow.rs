@@ -278,7 +278,6 @@ mod tests {
 #[cfg(test)]
 mod cron_tests {
     use super::*;
-    use crate::rules::RuleContext;
 
     #[test]
     fn cron_message_states_or_semantics_for_both_restricted_days() {

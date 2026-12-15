@@ -5,7 +5,7 @@
 
 use crate::findings::{Finding, Severity};
 use crate::policy::Policy;
-use crate::report::{OutputFormat, Report};
+use crate::report::{OutputFormat, Report, print_stdout};
 use crate::rules::registry;
 use anyhow::Context;
 use std::fs;
@@ -37,9 +37,9 @@ pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
 
 fn emit(report: &Report, output: OutputFormat) -> anyhow::Result<()> {
     match output {
-        OutputFormat::Text => print!("{}", report.render_text()),
-        OutputFormat::Json => println!("{}", report.render_json()?),
-        OutputFormat::Sarif => println!("{}", report.render_sarif()?),
+        OutputFormat::Text => print_stdout(&report.render_text()),
+        OutputFormat::Json => print_stdout(&format!("{}\n", report.render_json()?)),
+        OutputFormat::Sarif => print_stdout(&format!("{}\n", report.render_sarif()?)),
     }
     Ok(())
 }
@@ -122,19 +122,29 @@ fn walk(
     ctx: &crate::rules::RuleContext,
     findings: &mut Vec<Finding>,
 ) -> anyhow::Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+    let mut entries: Vec<(PathBuf, bool)> = fs::read_dir(dir)
         .with_context(|| format!("failed to read directory {}", dir.display()))?
         .filter_map(Result::ok)
-        .map(|e| e.path())
+        .filter_map(|e| {
+            // file_type() never follows symlinks (issue #105): symlinked
+            // directories and files pointing outside the tree are skipped
+            // instead of followed, so the walk cannot loop or leak files
+            // from outside the scan root.
+            let ft = e.file_type().ok()?;
+            if ft.is_symlink() {
+                return None;
+            }
+            Some((e.path(), ft.is_dir()))
+        })
         .collect();
     entries.sort();
-    for entry in entries {
+    for (entry, is_dir) in entries {
         let name = entry
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_string();
-        if entry.is_dir() {
+        if is_dir {
             if SKIPPED_DIRS.contains(&name.as_str()) {
                 continue;
             }

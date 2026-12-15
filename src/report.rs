@@ -16,6 +16,23 @@ pub enum OutputFormat {
     Sarif,
 }
 
+/// Write report text to stdout. A closed pipe (the consumer ended early,
+/// e.g. `furet review | head`) exits cleanly with code 0 — never a panic
+/// with exit 101 (issue #105); std-only handling, no signal handlers.
+/// Any other write error is an environment error (exit 2).
+pub fn print_stdout(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let result = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    if let Err(err) = result {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("error: failed to write report: {err}");
+        std::process::exit(2);
+    }
+}
+
 /// Top-level report envelope tagged with its schema version.
 #[derive(Debug, Serialize)]
 pub struct Report {

@@ -196,8 +196,8 @@ pub fn parse_name_status(output: &str) -> anyhow::Result<Vec<String>> {
                     anyhow!("unparseable diff header: rename record {status:?} has one path")
                 })?;
                 let _ = src;
-                if let Some(p) = strip_prefix_token(dst) {
-                    paths.push(p);
+                if !dst.is_empty() {
+                    paths.push(dst.to_string());
                 }
             }
             'D' => {
@@ -212,8 +212,8 @@ pub fn parse_name_status(output: &str) -> anyhow::Result<Vec<String>> {
                 let path = tokens.next().ok_or_else(|| {
                     anyhow!("unparseable diff header: status record {status:?} has no path")
                 })?;
-                if let Some(p) = strip_prefix_token(path) {
-                    paths.push(p);
+                if !path.is_empty() {
+                    paths.push(path.to_string());
                 }
             }
         }
@@ -238,16 +238,75 @@ fn status_kind(status: &str) -> Option<char> {
     Some(kind)
 }
 
-/// Strip the `a/` / `b/` diff prefixes from a path token, if present.
-fn strip_prefix_token(path: &str) -> Option<String> {
-    let stripped = path
-        .strip_prefix("a/")
-        .or_else(|| path.strip_prefix("b/"))
-        .unwrap_or(path);
-    if stripped.is_empty() {
+/// Decode a C-quoted path as emitted by git for paths containing special
+/// characters (`"..."` with `\ooo` octal bytes and standard escapes).
+/// Unquoted input passes through unchanged.
+fn unquote_c_path(raw: &str) -> String {
+    let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return raw.to_string();
+    };
+    let bytes = inner.as_bytes();
+    let mut out = Vec::with_capacity(inner.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            out.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        match bytes.get(i) {
+            Some(b'a') => out.push(0x07),
+            Some(b'b') => out.push(0x08),
+            Some(b't') => out.push(b'\t'),
+            Some(b'n') => out.push(b'\n'),
+            Some(b'v') => out.push(0x0b),
+            Some(b'f') => out.push(0x0c),
+            Some(b'r') => out.push(b'\r'),
+            Some(b'"') => out.push(b'"'),
+            Some(b'\\') => out.push(b'\\'),
+            Some(o @ b'0'..=b'7') => {
+                // Up to three octal digits.
+                let mut val = u32::from(o - b'0');
+                let mut taken = 1;
+                for d in bytes.get(i + 1..i + 3).unwrap_or_default() {
+                    if let Some(v) = (*d as char).to_digit(8) {
+                        val = val * 8 + v;
+                        taken += 1;
+                    } else {
+                        break;
+                    }
+                }
+                i += taken - 1;
+                out.push(u8::try_from(val).unwrap_or(b'?'));
+            }
+            Some(other) => {
+                out.push(b'\\');
+                out.push(*other);
+            }
+            None => out.push(b'\\'),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Extract the destination path from a `+++ ` diff header line: strip the
+/// pinned literal `b/` prefix (never `a/` — a real top-level `a/` dir
+/// yields `+++ b/a/...`), exactly one trailing TAB that git appends after
+/// the path, and C-quoting for special characters (issue #105).
+pub fn dst_path_from_plus_line(line: &str) -> Option<String> {
+    let raw = line.strip_prefix("+++ ")?;
+    let raw = raw.strip_suffix('\t').unwrap_or(raw);
+    if raw == "/dev/null" {
+        return None;
+    }
+    let unquoted = unquote_c_path(raw);
+    let path = unquoted.strip_prefix("b/").unwrap_or(&unquoted);
+    if path.is_empty() {
         None
     } else {
-        Some(stripped.to_string())
+        Some(path.to_string())
     }
 }
 
@@ -257,22 +316,16 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
     let mut current: Option<ChangedFile> = None;
     let mut in_hunk = false;
     for line in diff.lines() {
-        if let Some(path) = line.strip_prefix("+++ b/") {
+        if line.starts_with("+++ ") {
             if let Some(prev) = current.take() {
                 files.push(prev);
             }
-            current = Some(ChangedFile {
-                path: path.to_string(),
+            // `+++ /dev/null` marks a deleted file: `current` closes (None)
+            // so hunks after the deletion are not misattributed.
+            current = dst_path_from_plus_line(line).map(|path| ChangedFile {
+                path,
                 hunks: Vec::new(),
             });
-            in_hunk = false;
-        } else if line.starts_with("+++ /dev/null") {
-            // Deleted file: no added content, but close `current` so
-            // hunks after the deletion are not misattributed.
-            if let Some(prev) = current.take() {
-                files.push(prev);
-            }
-            current = None;
             in_hunk = false;
         } else if line.starts_with("@@") {
             if let Some(file) = current.as_mut() {
@@ -312,7 +365,11 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
 /// file at the reference commit via `git show`.
 pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option<String> {
     match target {
-        DiffTarget::WorkingTree => std::fs::read_to_string(repo_root.join(path)).ok(),
+        // Lossy decode so files containing NUL bytes are still read as
+        // text and reviewed, not silently skipped (issue #105).
+        DiffTarget::WorkingTree => std::fs::read(repo_root.join(path))
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
         DiffTarget::Staged => {
             let output = Command::new("git")
                 .arg("-C")
@@ -324,7 +381,7 @@ pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option
             if !output.status.success() {
                 return None;
             }
-            String::from_utf8(output.stdout).ok()
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
         }
         DiffTarget::Range { reference, .. } => {
             let output = Command::new("git")
@@ -337,7 +394,7 @@ pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option
             if !output.status.success() {
                 return None;
             }
-            String::from_utf8(output.stdout).ok()
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
         }
     }
 }
@@ -364,6 +421,57 @@ mod tests {
                 "new name.rs".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn dst_path_strips_only_literal_b_prefix_tab_and_c_quotes() {
+        // Plain path, with and without the TAB git appends.
+        assert_eq!(
+            dst_path_from_plus_line("+++ b/src/a.rs"),
+            Some("src/a.rs".to_string())
+        );
+        assert_eq!(
+            dst_path_from_plus_line("+++ b/src/a.rs\t"),
+            Some("src/a.rs".to_string())
+        );
+        // Real top-level a/ and b/ directories keep their prefixes: only
+        // the literal pinned b/ is stripped, never a/ (issue #105).
+        assert_eq!(
+            dst_path_from_plus_line("+++ b/a/k.py"),
+            Some("a/k.py".to_string())
+        );
+        assert_eq!(
+            dst_path_from_plus_line("+++ b/b/k.py"),
+            Some("b/k.py".to_string())
+        );
+        // Raw path with a space (quotePath=false), trailing TAB stripped.
+        assert_eq!(
+            dst_path_from_plus_line("+++ b/my file.txt\t"),
+            Some("my file.txt".to_string())
+        );
+        // C-quoted tab and non-ASCII octal escapes decode to raw bytes.
+        assert_eq!(
+            dst_path_from_plus_line("+++ \"b/tab\\tfile.py\"\t"),
+            Some("tab\tfile.py".to_string())
+        );
+        assert_eq!(
+            dst_path_from_plus_line("+++ \"b/r\\303\\251sum\\303\\251.py\"\t"),
+            Some("r\u{e9}sum\u{e9}.py".to_string())
+        );
+        // Deleted file: no destination path.
+        assert_eq!(dst_path_from_plus_line("+++ /dev/null\t"), None);
+    }
+
+    #[test]
+    fn parse_name_status_keeps_paths_verbatim_without_prefix_stripping() {
+        // Arrange: real top-level a/ and b/ directories must not lose
+        // their prefixes (issue #105 regression: strip_prefix_token
+        // corrupted them into silent file_content misses).
+        let output = "A\0a/k.py\0A\0b/k.py\0";
+        // Act
+        let paths = parse_name_status(output).unwrap();
+        // Assert
+        assert_eq!(paths, vec!["a/k.py".to_string(), "b/k.py".to_string()]);
     }
 
     #[test]

@@ -41,6 +41,10 @@ impl Rule for OversizeFile {
         true
     }
 
+    fn whole_file(&self) -> bool {
+        true
+    }
+
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {
         if is_generated(path) {
             return Vec::new();
@@ -92,6 +96,10 @@ impl Rule for GeneratedFile {
 
     fn applies(&self, path: &str) -> bool {
         is_generated(path)
+    }
+
+    fn whole_file(&self) -> bool {
+        true
     }
 
     fn check(&self, path: &str, _content: &str) -> Vec<Finding> {
