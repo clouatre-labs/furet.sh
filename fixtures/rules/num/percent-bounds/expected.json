@@ -1,1 +1,1 @@
-{ "severity": "issue", "findings": ["positive.js", "positive.rs", "positive.ts", "corpus-pct-over-100.py", "corpus-negative-rate.py"] }
+{ "severity": "issue", "findings": ["positive.js", "positive.rs", "positive.ts", "corpus-pct-over-100.py", "corpus-negative-rate.py", "corpus-n1-typed-const.rs"] }

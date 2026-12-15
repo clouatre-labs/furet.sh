@@ -1,0 +1,11 @@
+# Recall sweep variant w6 (issue #114): gh write usage on the line after a multiline run block.
+on: pull_request
+jobs:
+  c:
+    runs-on: ubuntu-latest
+    steps:
+      - name: comment
+        run: |
+          gh pr comment "$PR" --body "done"
+        env:
+          GH_TOKEN: ${{ github.token }}

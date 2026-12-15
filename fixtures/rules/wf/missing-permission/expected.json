@@ -1,1 +1,1 @@
-{ "severity": "issue", "findings": ["positive.yml", "corpus-gh-api.yml", "corpus-read-only-permissions.yml"] }
+{ "severity": "issue", "findings": ["positive.yml", "corpus-gh-api.yml", "corpus-read-only-permissions.yml", "corpus-w6-multiline-gh.yml"] }
