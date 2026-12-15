@@ -36,7 +36,7 @@ jobs:
           echo "${{ runner.tool_cache }}/cargo-fuzz/bin" >> "$GITHUB_PATH"
           cargo install --root "${{ runner.tool_cache }}/cargo-fuzz" --version "$CARGO_FUZZ_VERSION" cargo-fuzz --locked
       - name: Build fuzz targets
-        run: cargo fuzz build --locked
+        run: cargo fuzz build
       - name: Run fuzz target
         run: cargo fuzz run parse_diff -- -max_total_time=120 -timeout=10
       - name: Upload crash artifacts
