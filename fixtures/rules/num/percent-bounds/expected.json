@@ -1,3 +1,5 @@
 [
-  { "rule_id": "num/percent-bounds", "severity": "issue", "file": "positive.rs" }
+  { "rule_id": "num/percent-bounds", "severity": "issue", "file": "positive.js" },
+  { "rule_id": "num/percent-bounds", "severity": "issue", "file": "positive.rs" },
+  { "rule_id": "num/percent-bounds", "severity": "issue", "file": "positive.ts" }
 ]
