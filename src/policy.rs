@@ -111,7 +111,12 @@ fn severity_from_str(s: &str) -> Option<Severity> {
 /// `--policy` path, then repo-root `furet.toml`, then built-in defaults.
 /// First found wins; no merge semantics. Unknown keys produce warnings;
 /// an unsupported version is an environment error (exit 2).
-pub fn load(explicit: Option<&std::path::Path>) -> anyhow::Result<(Policy, Vec<String>)> {
+/// `repo_root` is the resolved `git rev-parse --show-toplevel` (issue #99)
+/// so a subdirectory invocation still finds the repo-root config.
+pub fn load(
+    explicit: Option<&std::path::Path>,
+    repo_root: &std::path::Path,
+) -> anyhow::Result<(Policy, Vec<String>)> {
     match explicit {
         Some(p) => {
             let text = std::fs::read_to_string(p)
@@ -119,9 +124,9 @@ pub fn load(explicit: Option<&std::path::Path>) -> anyhow::Result<(Policy, Vec<S
             parse_toml(&text, format!("{}", p.display()))
         }
         None => {
-            let repo = std::path::Path::new("furet.toml");
+            let repo = repo_root.join("furet.toml");
             if repo.is_file() {
-                let text = std::fs::read_to_string(repo)?;
+                let text = std::fs::read_to_string(&repo)?;
                 return parse_toml(&text, "repo furet.toml".to_string());
             }
             Ok((Policy::default(), Vec::new()))
@@ -393,9 +398,15 @@ money = { verdict = "request_changes", min_severity = "suggestion" }
     #[test]
     fn missing_explicit_file_is_an_error_but_defaults_load_cleanly() {
         // An explicitly requested missing policy file is a usage error.
-        assert!(load(Some(std::path::Path::new("/nonexistent/furet.toml"))).is_err());
+        assert!(
+            load(
+                Some(std::path::Path::new("/nonexistent/furet.toml")),
+                std::path::Path::new(".")
+            )
+            .is_err()
+        );
         // No explicit path (and no config files present) -> built-in defaults.
-        let (policy, warnings) = load(None).unwrap();
+        let (policy, warnings) = load(None, std::path::Path::new(".")).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(policy.version, 1);
         assert_eq!(policy.fail_on, Severity::Issue);

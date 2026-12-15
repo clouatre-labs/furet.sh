@@ -12,7 +12,7 @@ use furet_cli::policy::{self, Verdict};
 use furet_cli::report::{OutputFormat, Report};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Arguments for the `review` subcommand.
 #[derive(Debug, Args)]
@@ -127,7 +127,17 @@ fn review(
     policy_path: Option<PathBuf>,
     flags: ReviewFlags,
 ) -> anyhow::Result<u8> {
-    let (policy, notes) = policy::load(policy_path.as_deref())?;
+    // Fail-closed targeting (issue #99): resolve the repo root once; a
+    // failure here is an environment error (exit 2 via main), never a
+    // findings verdict. `--base` values starting with '-' are rejected
+    // before any git invocation so they cannot inject diff options.
+    let repo_root = diff::repo_root()?;
+    if let Some(b) = base.as_deref()
+        && b.starts_with('-')
+    {
+        anyhow::bail!("--base must be a ref, not an option (got {b:?})");
+    }
+    let (policy, notes) = policy::load(policy_path.as_deref(), &repo_root)?;
     for note in notes {
         eprintln!("{note}");
     }
@@ -149,15 +159,15 @@ fn review(
     } else {
         DiffTarget::WorkingTree
     };
-    let files = changed_files(Path::new("."), &target)?;
+    let files = changed_files(&repo_root, &target)?;
 
     // Apply path-applicable rules to the full content of each changed
     // file; unreadable or binary files contribute path-only checks.
     let rules = registry();
-    let ctx = furet_cli::rules::load_context(Path::new("."));
+    let ctx = furet_cli::rules::load_context(&repo_root);
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
-        let content = diff::file_content(Path::new("."), &target, &f.path).unwrap_or_default();
+        let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
             findings.extend(r.check_with(&f.path, &content, &ctx));
         }
@@ -169,10 +179,10 @@ fn review(
     let suppressions = if flags.no_suppress {
         None
     } else {
-        suppress::load()?
+        suppress::load(&repo_root)?
     };
     if flags.record {
-        suppress::merge_and_save(Path::new("furet-suppress.toml"), &findings)?;
+        suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
     }
     let (mut findings, suppressed) = match &suppressions {
         Some(list) => suppress::apply(findings, list),

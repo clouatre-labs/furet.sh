@@ -108,7 +108,12 @@ fn scan(
     excludes: Vec<String>,
     output: OutputFormat,
 ) -> anyhow::Result<u8> {
-    let (policy, _notes) = policy::load(None)?;
+    // Issue #99: policy resolution is cwd-independent — use the repo root
+    // when inside one, otherwise the scan target itself.
+    let root = furet_cli::diff::repo_root()
+        .ok()
+        .unwrap_or_else(|| path.clone().unwrap_or_else(|| PathBuf::from(".")));
+    let (policy, _notes) = policy::load(None, &root)?;
     let opts = ScanOptions {
         root: path.unwrap_or_else(|| PathBuf::from(".")),
         fail_on: fail_on.map(Severity::from),
@@ -119,7 +124,8 @@ fn scan(
 }
 
 fn policy_validate(policy_path: Option<PathBuf>) -> anyhow::Result<u8> {
-    let (policy, notes) = policy::load(policy_path.as_deref())?;
+    let root = furet_cli::diff::repo_root().unwrap_or_else(|_| PathBuf::from("."));
+    let (policy, notes) = policy::load(policy_path.as_deref(), &root)?;
     for note in notes {
         eprintln!("{note}");
     }

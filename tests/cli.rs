@@ -319,3 +319,106 @@ fn review_output_sarif_is_valid_json_without_prefix_or_suffix() {
     assert_eq!(parsed["runs"][0]["properties"]["rejectedDrops"], 0);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn review_from_subdirectory_matches_root_invocation() {
+    // Arrange: repo on `feat` with a committed secret at the root, plus a
+    // repo-root furet.toml policy; invoke from a subdirectory.
+    let dir = git_repo_with_branch_secret();
+    fs::write(dir.join("furet.toml"), "[policy]\nversion = 1\n").unwrap();
+    fs::create_dir_all(dir.join("deep/nested")).unwrap();
+    // Act: same review from the subdirectory (issue #99: root resolution).
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
+        .current_dir(dir.join("deep/nested"))
+        .output()
+        .expect("run furet review from subdir");
+    // Assert: identical verdict to the root invocation — the finding is
+    // found, the repo-root policy resolves, exit 1.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    assert_eq!(parsed["summary"]["total"], 1);
+    assert_eq!(parsed["findings"][0]["rule_id"], "sec/hardcoded-secret");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_staged_reads_index_content_not_working_tree() {
+    // Arrange: stage a secret, then revert the file in the working tree so
+    // only the index holds the secret (issue #99 staged-content bug).
+    let dir = git_repo_with_branch_secret();
+    let secret = "api_key = \"0123456789abcdef0123456789abc123\"\n";
+    fs::write(dir.join("staged.py"), secret).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    assert!(git(&["add", "staged.py"]).status.success());
+    fs::write(dir.join("staged.py"), "clean = true\n").unwrap();
+    // Act: review only the staged diff.
+    let out = bin()
+        .args(["review", "--staged", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --staged");
+    // Assert: the staged (index) content is what was reviewed.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_rejects_base_starting_with_dash_before_any_git_invocation() {
+    // Arrange: a repo and a `--base` value shaped like an option.
+    let dir = git_repo_with_branch_secret();
+    // Act
+    let out = bin()
+        .args(["review", "--base=-main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --base -...");
+    // Assert: usage error (exit 2) with our validation message, not a git error.
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--base must be a ref"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_outside_a_git_repo_exits_two_not_one() {
+    // Arrange: a plain temp directory, no git repo.
+    let dir = std::env::temp_dir().join(format!("furet-norepo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Act
+    let out = bin()
+        .args(["review", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review outside a repo");
+    // Assert: fail-closed targeting is an environment error (exit 2).
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not inside a git repository"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -54,15 +54,16 @@ pub fn fingerprint_finding(f: &Finding) -> String {
     fingerprint(&f.rule_id, &f.file, &f.message)
 }
 
-/// Load `furet-suppress.toml` from the repo root (cwd). A missing file
+/// Load `furet-suppress.toml` from the repo root (issue #99: resolved via
+/// `git rev-parse --show-toplevel`, not the invocation cwd). A missing file
 /// is a transparent no-op (`Ok(None)`); a corrupt file is a loud
 /// environment error (fail closed, exit 2 via main).
-pub fn load() -> anyhow::Result<Option<Vec<SuppressedFinding>>> {
-    let path = Path::new("furet-suppress.toml");
+pub fn load(repo_root: &Path) -> anyhow::Result<Option<Vec<SuppressedFinding>>> {
+    let path = repo_root.join("furet-suppress.toml");
     if !path.is_file() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("suppress file not readable: {}: {e}", path.display()))?;
     let parsed: SuppressFile = toml::from_str(&text)
         .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))?;
@@ -169,10 +170,10 @@ mod tests {
         let prev = std::env::current_dir().unwrap();
         std::env::set_current_dir(&dir).unwrap();
         // Act + Assert: missing file is a no-op.
-        assert!(load().unwrap().is_none());
+        assert!(load(std::path::Path::new(".")).unwrap().is_none());
         std::fs::write("furet-suppress.toml", "not [ valid toml").unwrap();
         // Act + Assert: corrupt file is a loud error (fail closed).
-        assert!(load().is_err());
+        assert!(load(std::path::Path::new(".")).is_err());
         std::env::set_current_dir(prev).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
