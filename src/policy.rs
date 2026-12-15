@@ -197,6 +197,13 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
                 parsed.sort();
                 policy.fail_on = parsed[0];
             }
+        } else if gate.get("fail_on").and_then(toml::Value::as_str).is_some() {
+            // Issue #105: a bare string must not silently fall back to the
+            // default — warn that the key is named so the author fixes it.
+            warnings.push(
+                "[gate] fail_on must be an array of severities, e.g. [\"issue\"]; the bare string was ignored and the default issue applies"
+                    .to_string(),
+            );
         }
         if let Some(v) = gate.get("needs_human_threshold") {
             match v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) {
