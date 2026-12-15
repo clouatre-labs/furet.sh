@@ -80,7 +80,7 @@ impl DecisionLayer {
                 "decision layer: on — diff sent to Cloudflare Workers AI".to_string()
             }
             DecisionLayer::Failed(warning) => {
-                format!("decision layer: skipped ({warning})")
+                format!("decision layer: failed ({warning})")
             }
         }
     }
@@ -255,7 +255,14 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
         .map(|f| {
             let added: usize = f.hunks.iter().map(|h| h.added).sum();
             let removed: usize = f.hunks.iter().map(|h| h.removed).sum();
-            let headers: Vec<&str> = f.hunks.iter().map(|h| h.header.as_str()).collect();
+            // Hunk headers pass through the same redaction as added lines
+            // (issue #105): the @@ funcname context is file text and must
+            // never carry a secret into the payload.
+            let headers: Vec<String> = f
+                .hunks
+                .iter()
+                .map(|h| crate::rules::secrets::redact_patterns(&h.header))
+                .collect();
             let mut summary = json!({
                 "path": f.path,
                 "added": added,
@@ -751,6 +758,48 @@ mod tests {
         assert!(!out.contains(&pat));
         assert!(!out.contains("hunter2hunter2"));
         assert!(out.contains("[redacted]"));
+    }
+
+    #[test]
+    fn failed_layer_header_says_failed_and_skip_wording_unchanged() {
+        // Issue #105: a failed call is not a skip; the reason stays in the
+        // header either way.
+        assert_eq!(
+            DecisionLayer::Failed("boom".to_string()).header(),
+            "decision layer: failed (boom)"
+        );
+        assert_eq!(
+            DecisionLayer::Skipped.header(),
+            "decision layer: skipped (no key)"
+        );
+    }
+
+    #[test]
+    fn build_state_redacts_hunk_headers_before_the_payload() {
+        // Arrange: a hunk header carrying a secret-shaped funcname context
+        // (the git @@ line can include unchanged file text).
+        let pat = format!("ghp_{}", "A".repeat(36));
+        let file = ChangedFile {
+            path: "src/a.py".into(),
+            hunks: vec![crate::diff::Hunk {
+                header: format!("@@ -1 +1 @@ def load({pat})"),
+                added: 1,
+                removed: 0,
+                added_lines: vec!["let x = 1;".to_string()],
+            }],
+        };
+        // Act
+        let state = build_state(&[file], &[]);
+        let headers = state["diff"]["files"][0]["hunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        // Assert: secret redacted, header shape intact.
+        assert!(!headers.iter().any(|h| h.contains(&pat)));
+        assert!(headers.iter().any(|h| h.contains("[redacted]")));
+        assert!(headers[0].starts_with("@@ -1 +1 @@"));
     }
 
     #[test]

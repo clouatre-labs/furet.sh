@@ -9,7 +9,7 @@ use furet_cli::decision::{self, DecisionLayer};
 use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
 use furet_cli::policy::{self, Verdict};
-use furet_cli::report::{OutputFormat, Report};
+use furet_cli::report::{OutputFormat, Report, print_stdout};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
 use std::path::PathBuf;
@@ -170,15 +170,26 @@ fn review(
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
         let ranges = f.added_ranges();
+        // Files whose diff carries no line hunks (pure renames, mode-only
+        // or binary changes) are reviewed in full (issue #105): there is
+        // no added-range evidence to narrow to, so fail closed instead of
+        // dropping every finding.
+        let unscoped = ranges.is_empty();
         let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
+            // Whole-file rules (hygiene) are exempt from the added-lines
+            // filter (issue #105): their findings anchor at line 1 and
+            // fire whenever the file is part of the diff.
+            let whole_file = r.whole_file();
             findings.extend(
                 r.check_with(&f.path, &content, &ctx)
                     .into_iter()
                     .filter(|finding| {
-                        ranges
-                            .iter()
-                            .any(|&(start, end)| finding.line >= start && finding.line <= end)
+                        whole_file
+                            || unscoped
+                            || ranges
+                                .iter()
+                                .any(|&(start, end)| finding.line >= start && finding.line <= end)
                     }),
             );
         }
@@ -233,7 +244,12 @@ fn review(
         }
     };
     if flags.output == OutputFormat::Text {
-        println!("{}", layer.header());
+        print_stdout(&layer.header());
+    }
+    if let DecisionLayer::Failed(warning) = &layer {
+        // A failed decision call is not a genuine skip: surface the
+        // reason on stderr as well (issue #105).
+        eprintln!("decision layer: failed ({warning})");
     }
 
     // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
@@ -255,7 +271,7 @@ fn review(
     );
     let text_report = report.render_text();
     match flags.output {
-        OutputFormat::Text => print!("{text_report}"),
+        OutputFormat::Text => print_stdout(&text_report),
         OutputFormat::Json => {
             // Inject `suppressed` and the Layer 1 outcome after rendering so
             // `Report` itself never gains fields (any new field breaks
@@ -266,19 +282,22 @@ fn review(
                 json["suppressed"] = serde_json::json!(suppressed);
             }
             json["layer1"] = layer1;
-            println!("{}", serde_json::to_string_pretty(&json)?);
+            print_stdout(&format!("{}\n", serde_json::to_string_pretty(&json)?));
         }
         OutputFormat::Sarif => {
-            println!(
-                "{}",
+            print_stdout(&format!(
+                "{}\n",
                 report.render_sarif_with_layer(Some(layer.status()), rejected_drops)?
-            );
+            ));
         }
     }
     if flags.output == OutputFormat::Text
         && let Some(answers) = layer.answers()
     {
-        println!("{}", policy.decision_line(risk_area, answers, verdict));
+        print_stdout(&format!(
+            "{}\n",
+            policy.decision_line(risk_area, answers, verdict)
+        ));
     }
     let fail_threshold = effective_fail_on(flags.fail_on.map(Severity::from), policy.fail_on);
     let severity_breach = report.findings.iter().any(|f| f.severity >= fail_threshold);
