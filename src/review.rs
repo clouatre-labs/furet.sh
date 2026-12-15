@@ -170,11 +170,13 @@ fn review(
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
         let ranges = f.added_ranges();
-        // Files whose diff carries no line hunks (pure renames, mode-only
+        // Files whose diff carries no hunks at all (pure renames, mode-only
         // or binary changes) are reviewed in full (issue #105): there is
         // no added-range evidence to narrow to, so fail closed instead of
-        // dropping every finding.
-        let unscoped = ranges.is_empty();
+        // dropping every finding. Deletion-only edits keep hunks (with zero
+        // added lines) and stay line-scoped, so pre-existing issues on
+        // untouched lines are not resurrected.
+        let unscoped = f.hunks.is_empty();
         let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
             // Whole-file rules (hygiene) are exempt from the added-lines
