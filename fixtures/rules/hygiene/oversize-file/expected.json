@@ -1,1 +1,1 @@
-{ "severity": "suggestion", "findings": ["positive.txt"] }
+{ "severity": "suggestion", "findings": ["positive.txt", "corpus-oversize-python.py", "corpus-oversize-sql-migration.sql"] }

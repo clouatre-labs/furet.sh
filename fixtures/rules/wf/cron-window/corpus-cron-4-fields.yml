@@ -1,0 +1,9 @@
+name: corpus-4-fields
+on:
+  schedule:
+    - cron: "0 0 * *"
+jobs:
+  nightly:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make report

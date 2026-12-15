@@ -1,0 +1,8 @@
+name: corpus-declared
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04-arm
+    environment: disbursement
+    steps:
+      - run: ./deploy.sh

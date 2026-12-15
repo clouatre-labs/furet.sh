@@ -1,0 +1,9 @@
+name: commented
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      # pull_request_target:
+      #   - refs/pull/*/head
+      - run: make test

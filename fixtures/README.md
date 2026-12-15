@@ -6,33 +6,79 @@ Layer 0 rule fixtures. Two trees live here:
   `furet scan`. Unchanged since M0.
 - `rules/<rule-id-with-slashes>/` — per-rule fixture directories exercised by
   the Layer 0 gate in `tests/fixtures.rs`. One directory per registered rule,
-  named after the rule id (`wf/cron-window` → `rules/wf/cron-window/`).
+  named after the rule id (`wf/cron-window` → `rules/wf/cron-window/`). A
+  directory may hold any number of fixture files; the `exactly four files`
+  claim of earlier revisions was wrong and is gone (issue #106).
 
 ## Per-rule layout
 
-Each rule directory contains exactly four files:
-
-- `positive.*` — input that must produce a finding.
-- `negative.*` — input that must produce no finding.
-- `near-miss.*` — anti-fixture: input designed to look like a match but that
+- `positive*` — input that must produce a finding (one expected hit per
+  match; a file can appear more than once in `findings` when a rule emits
+  several findings for it).
+- `negative*` — input that must produce no finding.
+- `near-miss*` — anti-fixture: input designed to look like a match but that
   must produce no finding (guards against over-broad rules).
-- `expected.json` — the full expected finding list for the directory: an
-  array of `{rule_id, severity, file}` objects. Normally exactly one entry
-  naming the positive fixture; the negative and near-miss fixtures must
-  never appear.
+- `expected.json` — the expected result envelope for the directory, an
+  object with two keys:
+  - `severity` — the rule's severity string (asserted once per rule);
+  - `findings` — array of fixture file names where the rule must fire,
+    repeated per finding. A file present on disk but absent from `findings`
+    must produce no finding.
+  A `environments.toml` file (e.g. `wf/env-mismatch/`) additionally supplies
+  the `RuleContext` inventory for the directory.
 
 ## How the harness runs
 
 Rules are pure functions over file content, so `tests/fixtures.rs` calls
 each rule's `check()` directly on its fixture files and compares the
 findings to `expected.json`. Path applicability (which globs/extensions a
-rule accepts, including the secrets rule's `tests/` and `fixtures/`
-exclusions) is asserted separately in
+rule accepts, including the secrets rule's component-wise `tests/` and
+`fixtures/` exclusions) is asserted separately in
 `tests/fixtures.rs::path_applicability_matches_spec`, since the fixture tree
 itself does not live under the paths the rules apply to.
 
 The gate runs under plain `cargo test` with no network and no keys, so it is
 part of the existing CI.
+
+## Recall corpus (`corpus-*` files)
+
+Each `corpus-<name>` file is one realistic bug variant from the issue #106
+recall sweep. Caught variants are listed in the rule's `expected.json` (so
+the gate enforces no-regression); variants no rule catches are kept on disk
+but unlisted, and documented in the table below. Misses are deliberate
+records of known recall gaps, not silent passes.
+
+| Variant fixture | Rule | Caught? |
+| --- | --- | --- |
+| `hygiene/oversize-file/corpus-oversize-python.py` | hygiene/oversize-file | caught |
+| `hygiene/oversize-file/corpus-oversize-sql-migration.sql` | hygiene/oversize-file | caught |
+| `hygiene/oversize-file/corpus-oversize-json-config.json` | hygiene/oversize-file | missed (data-file skip: by design) |
+| `hygiene/oversize-file/corpus-oversize-patch.diff` | hygiene/oversize-file | missed (data-file skip: by design) |
+| `hygiene/oversize-file/corpus-oversize-svg-icon.svg` | hygiene/oversize-file | missed (data-file skip: by design) |
+| `hygiene/oversize-file/corpus-oversize-bundle.min.js` | hygiene/oversize-file | missed (minified skip: by design) |
+| `num/percent-bounds/corpus-pct-over-100.py` | num/percent-bounds | caught |
+| `num/percent-bounds/corpus-negative-rate.py` | num/percent-bounds | caught |
+| `num/percent-bounds/corpus-bps-valid.js` | num/percent-bounds | missed (in-bounds value: negative case) |
+| `num/percent-bounds/corpus-pct-boundary.ts` | num/percent-bounds | missed (boundary value is valid) |
+| `num/percent-bounds/corpus-bps-boundary.rs` | num/percent-bounds | missed (boundary value is valid) |
+| `num/constant-order-of-magnitude/corpus-wei-floor.sol` | num/constant-order-of-magnitude | caught |
+| `num/constant-order-of-magnitude/corpus-absurd-eth.ts` | num/constant-order-of-magnitude | caught |
+| `num/constant-order-of-magnitude/corpus-wei-negligible.sol` | num/constant-order-of-magnitude | missed (sub-5-digit noise guard) |
+| `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
+| `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |
+| `sec/hardcoded-secret/corpus-mongodb-url.ts` | sec/hardcoded-secret | caught |
+| `sec/hardcoded-secret/corpus-slack-token.js` | sec/hardcoded-secret | missed (no Slack-token pattern yet; known recall gap) |
+| `sec/hardcoded-secret/corpus-jwt-two-segments.js` | sec/hardcoded-secret | missed (two-segment JWT is a negative case) |
+| `wf/missing-permission/corpus-gh-api.yml` | wf/missing-permission | caught |
+| `wf/missing-permission/corpus-read-only-permissions.yml` | wf/missing-permission | caught |
+| `wf/missing-permission/corpus-no-gh.yml` | wf/missing-permission | missed (no `gh` usage: negative case) |
+| `wf/pull-request-target/corpus-refs-pull-head.yml` | wf/pull-request-target | caught |
+| `wf/pull-request-target/corpus-no-untrusted-checkout.yml` | wf/pull-request-target | missed (plain checkout: negative case) |
+| `wf/cron-window/corpus-cron-4-fields.yml` | wf/cron-window | caught |
+| `wf/cron-window/corpus-cron-dom-dow.yml` | wf/cron-window | caught |
+| `wf/cron-window/corpus-cron-valid.yml` | wf/cron-window | missed (valid schedule: negative case) |
+| `wf/env-mismatch/corpus-env-staging.yml` | wf/env-mismatch | caught |
+| `wf/env-mismatch/corpus-env-declared.yml` | wf/env-mismatch | missed (declared environment: negative case) |
 
 ## `eval/` — decision-layer calibration corpus
 
@@ -44,8 +90,8 @@ Each file is one JSON envelope named after its case:
 
 - `name` — string, must match the filename.
 - `wording_version` — the question wording the answers were recorded
-  against (`decision::WORDING_VERSION`). The replay fails with a
-  re-record instruction when this does not match, so threshold tuning
+  against (`decision::WORDING_VERSION`). A future replay harness must fail
+  with a re-record instruction when this does not match, so threshold tuning
   never replays answers to different question wording.
 - `findings` — the Layer 0 findings the answers were recorded against,
   each `{rule_id, severity, confidence, file, line, message}`.
@@ -58,6 +104,6 @@ Each file is one JSON envelope named after its case:
   escalations) or `{error}` with a substring of the expected
   `parse_answers` failure for malformed-envelope cases. A future replay
   harness must pin `Policy::default()` explicitly so a local `furet.toml`
-  cannot skew outcomes; nightly (`nightly.yml`) stamps
-  `wording_version` on both decision-layer metrics JSONL lines so
-  recorded runs group by question wording.
+  cannot skew outcomes; it must also stamp `wording_version` on both
+  decision-layer metrics JSONL lines so recorded runs group by question
+  wording.

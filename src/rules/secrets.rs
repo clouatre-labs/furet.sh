@@ -20,8 +20,10 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r#"((?:ghp_|ghs_|ghu_|gho_|github_pat_)[A-Za-z0-9_]{30,})"#,
         // AWS access key id (issue #102): AKIA/ASIA + 16 uppercase digits.
         r#"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"#,
-        // PEM private-key block header.
-        r#"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)"#,
+        // PEM private-key block header, anchored to a real key-header
+        // line (issue #106): prose quoting the header mid-line (runbooks,
+        // comments) must not fire.
+        r#"(?im)^[ \t]*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*$"#,
         // JWT: three base64url segments (header.payload.signature).
         r#"\b(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.+/=-]{10,})\b"#,
         // Database URL with inline credentials (.env-style).
@@ -73,10 +75,13 @@ impl Rule for HardcodedSecret {
     }
 
     fn applies(&self, path: &str) -> bool {
-        // Any text file, except test/fixture trees where sample secrets are
-        // expected and intentional.
-        let p = path.replace('\\', "/");
-        !p.starts_with("tests/") && !p.starts_with("fixtures/")
+        // Any text file, except test/fixture trees at any depth where
+        // sample secrets are expected and intentional (issue #106: the
+        // exclusion is per path component, so nested trees like
+        // `pkg/tests/` are excluded too).
+        path.replace('\\', "/")
+            .split('/')
+            .all(|c| c != "tests" && c != "fixtures")
     }
 
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {

@@ -174,10 +174,16 @@ fn path_applicability_matches_spec() {
     assert!(!applies("wf/cron-window", "src/lib.rs"));
     assert!(!applies("wf/pull-request-target", "docs/workflows.yml"));
 
-    // Secrets rule: any path except tests/ and fixtures/ trees.
+    // Secrets rule: any path except tests/ and fixtures/ trees, at any
+    // depth (issue #106).
     assert!(applies("sec/hardcoded-secret", "src/main.rs"));
     assert!(!applies("sec/hardcoded-secret", "tests/cli.rs"));
     assert!(!applies("sec/hardcoded-secret", "fixtures/scan/app.js"));
+    assert!(!applies("sec/hardcoded-secret", "pkg/tests/helper.rs"));
+    assert!(!applies(
+        "sec/hardcoded-secret",
+        "crates/x/fixtures/sample.py"
+    ));
 
     // Parsing rules: source extensions only.
     assert!(applies("parse/fail-open-cast", "src/lib.rs"));
@@ -189,4 +195,13 @@ fn path_applicability_matches_spec() {
     assert!(applies("num/percent-bounds", "contracts/Token.sol"));
     assert!(applies("num/constant-order-of-magnitude", "src/math.ts"));
     assert!(!applies("num/percent-bounds", "docs/spec.md"));
+
+    // Oversize rule: data formats are skipped (issue #106); tracked
+    // source-like files stay in scope regardless of size.
+    assert!(!applies("hygiene/oversize-file", "assets/data.json"));
+    assert!(!applies("hygiene/oversize-file", "patches/fix.patch"));
+    assert!(!applies("hygiene/oversize-file", "docs/logo.svg"));
+    assert!(!applies("hygiene/oversize-file", "dist/bundle.min.js"));
+    assert!(applies("hygiene/oversize-file", "src/big.py"));
+    assert!(applies("hygiene/oversize-file", "db/migration.sql"));
 }
