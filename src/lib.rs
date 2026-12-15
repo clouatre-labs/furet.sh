@@ -13,6 +13,7 @@ pub mod policy;
 pub mod report;
 pub mod rules;
 pub mod scan;
+pub mod suppress;
 
 /// Minimum tree size to trigger `hygiene/oversize-file` (lines).
 pub const OVERSIZE_FILE_LINES: usize = 400;
