@@ -276,6 +276,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io and Homebrew | **Done** |
 | **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
 | **Deferred — fuzz** | cargo-fuzz target over diff parsing runs weekly (`.github/workflows/fuzz.yml`) | findings triaged as bugs, not gates | Explicitly deferred |
+| **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched; no public API fields (a Report struct field breaks exhaustive construction, see PRs #93/#94) | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
