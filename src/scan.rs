@@ -10,6 +10,7 @@ use crate::rules::registry;
 use anyhow::Context;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Directories never scanned.
 const SKIPPED_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv"];
@@ -43,7 +44,10 @@ fn emit(report: &Report, output: OutputFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Walk the tree (sorted, deterministic) and collect findings.
+/// Walk the tree (sorted, deterministic) and collect findings. Inside a
+/// git repository the file list comes from `git ls-files` (issue #102),
+/// so `.gitignore`d paths are skipped and untracked-but-not-ignored files
+/// are still scanned; outside a repo it falls back to a plain walk.
 fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
     if !root.is_dir() {
         anyhow::bail!("scan path is not a directory: {}", root.display());
@@ -51,9 +55,63 @@ fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
     let mut findings = Vec::new();
     let rules = registry();
     let ctx = crate::rules::load_context(root);
-    walk(root, root, excludes, &rules, &ctx, &mut findings)?;
+    if let Some(files) = ls_files(root) {
+        for rel in files {
+            let name = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let rel_str = rel.to_string_lossy().to_string();
+            if excluded(&rel_str, &name, excludes) {
+                continue;
+            }
+            let path = root.join(&rel);
+            let Ok(content) = fs::read_to_string(&path) else {
+                // Skip binaries and unreadable files; scanning is best-effort.
+                continue;
+            };
+            for rule in rules.iter() {
+                if rule.applies(&rel_str) {
+                    findings.extend(rule.check_with(&rel_str, &content, &ctx));
+                }
+            }
+        }
+    } else {
+        walk(root, root, excludes, &rules, &ctx, &mut findings)?;
+    }
     findings.sort_by(|a, b| (&a.file, a.line, &a.rule_id).cmp(&(&b.file, b.line, &b.rule_id)));
     Ok(findings)
+}
+
+/// Tracked plus untracked-but-not-ignored files under `root`, relative
+/// to it (issue #102: gitignore-aware scanning). `None` when `root` is
+/// not inside a git repository — the caller falls back to a plain walk.
+fn ls_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .arg("-c")
+        .arg("core.quotePath=false")
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let files = stdout
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    Some(files)
 }
 
 fn walk(

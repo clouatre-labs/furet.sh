@@ -18,6 +18,14 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r#"(?i)(api[_-]?key|secret[_-]?key|access[_-]?token)\s*[=:]\s*["']([a-zA-Z0-9_\-]{20,})["']"#,
         r#"(?i)(password|passwd|pwd)\s*[=:]\s*["']([^"']{8,})["']"#,
         r#"((?:ghp_|ghs_|ghu_|gho_|github_pat_)[A-Za-z0-9_]{30,})"#,
+        // AWS access key id (issue #102): AKIA/ASIA + 16 uppercase digits.
+        r#"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"#,
+        // PEM private-key block header.
+        r#"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)"#,
+        // JWT: three base64url segments (header.payload.signature).
+        r#"\b(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.+/=-]{10,})\b"#,
+        // Database URL with inline credentials (.env-style).
+        r#"((?:postgres|postgresql|mysql|mongodb|mongodb\+srv|redis|amqp)://[^[:space:]@"']+:[^[:space:]@"']+@)"#,
     ]
     .iter()
     .map(|p| Regex::new(p).expect("valid regex"))

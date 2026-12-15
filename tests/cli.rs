@@ -67,11 +67,11 @@ fn scan_empty_dir_exits_zero_with_zero_findings() {
 }
 
 #[test]
-fn rules_list_includes_all_rules_with_severity_and_override() {
+fn rules_list_includes_all_rules_with_severity() {
     // Arrange: the binary.
     // Act: list rules.
     let out = bin().args(["rules", "list"]).output().expect("run furet");
-    // Assert: exit 0; output covers every rule family, severity, override status.
+    // Assert: exit 0; output covers every rule family and severity.
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
     for id in [
@@ -91,8 +91,7 @@ fn rules_list_includes_all_rules_with_severity_and_override() {
     }
     assert!(stdout.contains("severity: issue"));
     assert!(stdout.contains("severity: warning"));
-    assert!(stdout.contains("override: explicit policy override required to disable"));
-    assert!(stdout.contains("override: disallowable via policy"));
+    assert!(!stdout.contains("override:"));
 }
 
 #[test]
@@ -115,9 +114,11 @@ fn scan_exit_code_one_when_fail_on_severity_present() {
 /// Create a temp git repo with a `main` branch (one clean commit) and a
 /// `feat` branch carrying one committed secret file. Returns the repo dir.
 fn git_repo_with_branch_secret() -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "furet-test-repo-{}-{}",
+        "furet-test-repo-{}-{}-{}",
         std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -227,6 +228,9 @@ fn review_output_json_is_valid_json_without_prefix_or_suffix() {
     assert_eq!(parsed["verdict"], "approve");
     assert_eq!(parsed["risk_area"], "none");
     assert!(parsed.get("needs_human").is_none());
+    // Layer 1 outcome (issue #101): keyless run surfaces as skipped.
+    assert_eq!(parsed["layer1"]["status"], "skipped");
+    assert_eq!(parsed["layer1"]["rejected_drops"], 0);
     assert_eq!(parsed["summary"]["total"], 1);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -310,6 +314,221 @@ fn review_output_sarif_is_valid_json_without_prefix_or_suffix() {
     assert_eq!(
         parsed["runs"][0]["results"][0]["ruleId"],
         "sec/hardcoded-secret"
+    );
+    // Layer 1 outcome in the SARIF run property bag (issue #101).
+    assert_eq!(parsed["runs"][0]["properties"]["layer1Status"], "skipped");
+    assert_eq!(parsed["runs"][0]["properties"]["rejectedDrops"], 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_from_subdirectory_matches_root_invocation() {
+    // Arrange: repo on `feat` with a committed secret at the root, plus a
+    // repo-root furet.toml policy; invoke from a subdirectory.
+    let dir = git_repo_with_branch_secret();
+    fs::write(dir.join("furet.toml"), "[policy]\nversion = 1\n").unwrap();
+    fs::create_dir_all(dir.join("deep/nested")).unwrap();
+    // Act: same review from the subdirectory (issue #99: root resolution).
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
+        .current_dir(dir.join("deep/nested"))
+        .output()
+        .expect("run furet review from subdir");
+    // Assert: identical verdict to the root invocation — the finding is
+    // found, the repo-root policy resolves, exit 1.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    assert_eq!(parsed["summary"]["total"], 1);
+    assert_eq!(parsed["findings"][0]["rule_id"], "sec/hardcoded-secret");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_staged_reads_index_content_not_working_tree() {
+    // Arrange: stage a secret, then revert the file in the working tree so
+    // only the index holds the secret (issue #99 staged-content bug).
+    let dir = git_repo_with_branch_secret();
+    let secret = "api_key = \"0123456789abcdef0123456789abc123\"\n";
+    fs::write(dir.join("staged.py"), secret).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    assert!(git(&["add", "staged.py"]).status.success());
+    fs::write(dir.join("staged.py"), "clean = true\n").unwrap();
+    // Act: review only the staged diff.
+    let out = bin()
+        .args(["review", "--staged", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --staged");
+    // Assert: the staged (index) content is what was reviewed.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_rejects_base_starting_with_dash_before_any_git_invocation() {
+    // Arrange: a repo and a `--base` value shaped like an option.
+    let dir = git_repo_with_branch_secret();
+    // Act
+    let out = bin()
+        .args(["review", "--base=-main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --base -...");
+    // Assert: usage error (exit 2) with our validation message, not a git error.
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--base must be a ref"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_outside_a_git_repo_exits_two_not_one() {
+    // Arrange: a plain temp directory, no git repo.
+    let dir = std::env::temp_dir().join(format!("furet-norepo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Act
+    let out = bin()
+        .args(["review", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review outside a repo");
+    // Assert: fail-closed targeting is an environment error (exit 2).
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not inside a git repository"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_inside_a_repo_skips_gitignored_files_and_keeps_tracked_ones() {
+    // Arrange: a git repo with an untracked file and a gitignored file,
+    // each containing a secret.
+    let dir = std::env::temp_dir().join(format!("furet-gitignore-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    assert!(git(&["init", "-b", "main"]).status.success());
+    fs::write(dir.join(".gitignore"), "ignored.py\n").unwrap();
+    fs::write(
+        dir.join("tracked.py"),
+        "api_key = \"0123456789abcdef0123456789abc123\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ignored.py"),
+        "api_key = \"0123456789abcdef0123456789abc456\"\n",
+    )
+    .unwrap();
+    // Act: scan the repo.
+    let out = bin()
+        .args(["scan", dir.to_str().unwrap(), "--output", "json"])
+        .output()
+        .expect("run furet scan");
+    // Assert: the tracked file is scanned; the gitignored file is not.
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let files: Vec<&str> = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().all(|f| f.ends_with("tracked.py")),
+        "files: {files:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_diff_mode_reports_only_added_lines_not_context_lines() {
+    // Arrange: base has a secret far from any later edit; the branch only
+    // appends clean lines near the end (issue #102: added-lines-only).
+    let dir = std::env::temp_dir().join(format!("furet-context-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(".no-hooks")).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    for args in [
+        ["init", "-b", "main"].as_slice(),
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["config", "core.hookspath", ".no-hooks"],
+    ] {
+        assert!(git(args).status.success(), "git {args:?} failed");
+    }
+    // Base: secret on line 1, then 20 clean lines.
+    let mut body = String::from("api_key = \"0123456789abcdef0123456789abc000\"\n");
+    for i in 1..=20 {
+        body.push_str(&format!("clean_{i} = {i}\n"));
+    }
+    fs::write(dir.join("code.py"), &body).unwrap();
+    assert!(git(&["add", "-A"]).status.success());
+    assert!(
+        git(&["commit", "--no-gpg-sign", "-m", "base"])
+            .status
+            .success()
+    );
+    // Branch: append one clean line (hunk only touches the tail).
+    fs::write(dir.join("code.py"), format!("{body}clean_21 = 21\n")).unwrap();
+    assert!(git(&["add", "-A"]).status.success());
+    assert!(
+        git(&["commit", "--no-gpg-sign", "-m", "feat"])
+            .status
+            .success()
+    );
+    // Act
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: the untouched (context) secret does not fail the diff review.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&dir);
 }

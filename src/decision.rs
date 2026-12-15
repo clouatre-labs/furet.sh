@@ -91,6 +91,16 @@ impl DecisionLayer {
             _ => None,
         }
     }
+
+    /// Short machine-readable outcome for JSON/SARIF reports (issue #101):
+    /// whether the decision layer ran, failed, or was skipped.
+    pub fn status(&self) -> &'static str {
+        match self {
+            DecisionLayer::Skipped => "skipped",
+            DecisionLayer::Active(_) => "ran",
+            DecisionLayer::Failed(_) => "failed",
+        }
+    }
 }
 
 /// Risk areas classified deterministically from changed paths and added lines.

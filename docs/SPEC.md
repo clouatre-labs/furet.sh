@@ -1,10 +1,10 @@
 # Furet — Product Specification
 
-**Version:** 0.3.1
-**Status:** Active (v0.3.1)
+**Version:** 0.4.0
+**Status:** Active (v0.4.0)
 **Domain:** furet.sh
 **License:** Apache-2.0
-**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.3.1`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
+**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.4.0`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
 **Predecessors:** `aptu`, `aptu-github-app` (archived on Furet's first stable release)
 
 ---
@@ -121,6 +121,8 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 | **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |
 | **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` | M0, done. Gates Layer 1 |
 
+Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one.
+
 ### 7.3 Rule contract
 
 - A rule is a pure function over file content / diff: no I/O, no clocks, no randomness — fixture-testable.
@@ -161,7 +163,7 @@ auth  = { verdict = "request_changes", min_severity = "warning" }
 
 The policy table is the only behavior-tuning surface: data, not prompt text, diffed in PRs like code, exercised by the eval suite. No prompt overrides, no model tier settings.
 
-Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/`, replay them through `decision::parse_answers` and `Policy::apply_gate` in `tests/eval_replay.rs` (pinned to `Policy::default()`, never `policy::load`), and tune `[gate]` thresholds from the results. Each envelope is stamped with the question wording it was recorded against (`decision::WORDING_VERSION`, mirrored as `context.wording_version` in `state`); a replay against a different wording fails with a re-record instruction, so threshold changes never silently reuse answers to reworded questions.
+Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/` (stamped with `decision::WORDING_VERSION`, mirrored as `context.wording_version` in `state`) and tune `[gate]` thresholds from the results. The replay harness was removed (#103); the recorded corpus stays as calibration data, and any future replay must pin `Policy::default()` (never `policy::load`) and fail on a wording-version mismatch so threshold changes never silently reuse answers to reworded questions.
 
 ### 8.4 Degradation
 
@@ -182,14 +184,14 @@ furet review [REFERENCE]     Find defects in the working tree (default), staged 
   --record                   Merge the run's findings into furet-suppress.toml (accepted findings; gate still applies)
   --no-suppress              Disable furet-suppress.toml filtering for this run
 
-furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."
+furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."; inside a git repository the walk is gitignore-aware (git ls-files)
   --fail-on <SEV>            Same semantics as review
   --exclude <PREFIX>         Repeatable path excludes (matches component or suffix)
   --output <text|json|sarif> Output format (default: text)
 
 furet policy validate        Validate the policy table and print the effective config
   --policy <PATH>            Optional policy table path
-furet rules list             List rule IDs, severities, confidence, and override status
+furet rules list             List rule IDs, severities, confidence, and descriptions
 ```
 
 ### Exit codes
@@ -198,7 +200,7 @@ furet rules list             List rule IDs, severities, confidence, and override
 |---|---|
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
 | 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
-| 2 | Usage or runtime error |
+| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, or an unparseable diff header (fail-closed targeting never yields a findings verdict) |
 
 ### Report format (text)
 
@@ -218,6 +220,7 @@ With `--output json` on `review` or `scan`, stdout is a single self-contained JS
 
 - Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
 - Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `risk_area`, and `needs_human` (omitted when Layer 1 did not run).
+- Layer 1 outcome (present on `review` JSON): `layer1.status` (`"ran"`, `"failed"`, or `"skipped"`) plus `layer1.rejected_drops` (drops rejected by the Severity::Issue floor). SARIF carries the same outcome as run properties (`layer1Status`, `rejectedDrops`); gate outcome is JSON/text-only, never SARIF results.
 - Acceptance tracking (present on `review` only when > 0 findings were suppressed): `suppressed` (integer count of findings filtered out by `furet-suppress.toml`); suppressed findings never appear in `findings` and never fail the gate.
 - SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
@@ -241,7 +244,7 @@ Zero configuration for the default experience. Optional files:
   reason = "accepted by owner"
   ```
 
-  A fingerprint covers rule id, file path, and a normalized message hash (whitespace collapsed); the line number is excluded so an accepted finding survives line drift. A missing file is a transparent no-op; a corrupt file is a loud environment error (exit 2). `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record to refresh entries after upgrades. Suppressed findings never fail the gate, never reach the Layer 1 call (which is skipped when no findings remain), and are counted in the stderr footer (`N finding(s) suppressed (furet-suppress.toml)`) and the JSON `meta.suppressed` field — never silently dropped.
+  A fingerprint is a 16-hex-char FNV-1a hash over rule id, file path, line number, and a normalized message (whitespace collapsed), so it is stable across runs and platforms and can never cross-out identical findings on different lines of the same file. A finding that moves lines no longer matches its acceptance (fail closed: it resurfaces), and entries matching no current finding are reported as stale (`N stale suppression(s) in furet-suppress.toml no longer match any finding`) — re-record or remove them. A missing file is a transparent no-op; a corrupt file is a loud environment error (exit 2). `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record to refresh entries after upgrades or line shifts. Suppressed findings never fail the gate, never reach the Layer 1 call (which is skipped when no findings remain), and are counted in the stderr footer (`N finding(s) suppressed (furet-suppress.toml)`) and the top-level JSON `suppressed` field — never silently dropped.
 
 Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
@@ -256,7 +259,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 - Layer 0 is local-only by construction: no network code in `rules/`, `diff.rs`, or `report.rs`; enforced by the offline test suite.
 - Layer 1 sends the diff to Cloudflare Workers AI under zero data retention. The report header states which layer saw what.
 - Secret redaction on diff assembly, byte caps before any send.
-- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories` in CI, self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
+- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories licenses` in CI (deny.toml), self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
 
 ## 13. Evaluation and quality gates
 
@@ -274,15 +277,15 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
 | **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io and Homebrew | **Done** |
-| **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
-| **Deferred — fuzz** | cargo-fuzz target over diff parsing runs weekly (`.github/workflows/fuzz.yml`) | findings triaged as bugs, not gates | Explicitly deferred |
+| **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.4.0 | Explicitly deferred |
+| **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `--name-status -z` records and unified `@@` ranges via `furet_cli::diff` | findings triaged as bugs, not gates | Explicitly deferred |
 | **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched; no public API fields (a Report struct field breaks exhaustive construction, see PRs #93/#94) | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → replay (`tests/eval_replay.rs`, pinned `Policy::default()`, stale-wording guard) → tune `[gate]` thresholds in `furet.toml` |
+| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → tune `[gate]` thresholds in `furet.toml` (the replay harness was removed in #103; any future replay must pin `Policy::default()` and check the wording stamp) |
 | Rules produce noise | Anti-fixture per rule; `--fail-on` defaults to `issue`; severity is policy, reversible without a release |
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
 | furet name collisions | Resolved: crate `furet-cli` (published), Homebrew formula name free, binary `furet` |

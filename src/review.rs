@@ -12,7 +12,7 @@ use furet_cli::policy::{self, Verdict};
 use furet_cli::report::{OutputFormat, Report};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Arguments for the `review` subcommand.
 #[derive(Debug, Args)]
@@ -127,7 +127,17 @@ fn review(
     policy_path: Option<PathBuf>,
     flags: ReviewFlags,
 ) -> anyhow::Result<u8> {
-    let (policy, notes) = policy::load(policy_path.as_deref())?;
+    // Fail-closed targeting (issue #99): resolve the repo root once; a
+    // failure here is an environment error (exit 2 via main), never a
+    // findings verdict. `--base` values starting with '-' are rejected
+    // before any git invocation so they cannot inject diff options.
+    let repo_root = diff::repo_root()?;
+    if let Some(b) = base.as_deref()
+        && b.starts_with('-')
+    {
+        anyhow::bail!("--base must be a ref, not an option (got {b:?})");
+    }
+    let (policy, notes) = policy::load(policy_path.as_deref(), &repo_root)?;
     for note in notes {
         eprintln!("{note}");
     }
@@ -149,17 +159,28 @@ fn review(
     } else {
         DiffTarget::WorkingTree
     };
-    let files = changed_files(Path::new("."), &target)?;
+    let files = changed_files(&repo_root, &target)?;
 
     // Apply path-applicable rules to the full content of each changed
-    // file; unreadable or binary files contribute path-only checks.
+    // file, but report findings only on added lines (issue #102): a
+    // defect on an untouched context line is pre-existing, not introduced
+    // by this diff. Unreadable or binary files contribute path-only checks.
     let rules = registry();
-    let ctx = furet_cli::rules::load_context(Path::new("."));
+    let ctx = furet_cli::rules::load_context(&repo_root);
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
-        let content = diff::file_content(Path::new("."), &target, &f.path).unwrap_or_default();
+        let ranges = f.added_ranges();
+        let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            findings.extend(r.check_with(&f.path, &content, &ctx));
+            findings.extend(
+                r.check_with(&f.path, &content, &ctx)
+                    .into_iter()
+                    .filter(|finding| {
+                        ranges
+                            .iter()
+                            .any(|&(start, end)| finding.line >= start && finding.line <= end)
+                    }),
+            );
         }
     }
 
@@ -169,13 +190,24 @@ fn review(
     let suppressions = if flags.no_suppress {
         None
     } else {
-        suppress::load()?
+        suppress::load(&repo_root)?
     };
     if flags.record {
-        suppress::merge_and_save(Path::new("furet-suppress.toml"), &findings)?;
+        suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
     }
     let (mut findings, suppressed) = match &suppressions {
-        Some(list) => suppress::apply(findings, list),
+        Some(list) => {
+            // Issue #100: report acceptances that no longer match any
+            // finding so stale entries are never silently kept.
+            let stale = suppress::stale_entries(&findings, list);
+            if !stale.is_empty() {
+                eprintln!(
+                    "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
+                    stale.len()
+                );
+            }
+            suppress::apply(findings, list)
+        }
         None => (findings, 0),
     };
     if suppressed > 0 {
@@ -206,7 +238,9 @@ fn review(
 
     // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
     let risk_area = decision::classify_risk_area(&files);
-    let verdict = policy.apply_gate(&mut findings, risk_area, layer.answers());
+    let (verdict, rejected_drops) =
+        policy.apply_gate_with_outcome(&mut findings, risk_area, layer.answers());
+    let layer1 = layer1_outcome(&layer, rejected_drops);
 
     let layer_name = if layer.answers().is_some() {
         "decision"
@@ -223,17 +257,23 @@ fn review(
     match flags.output {
         OutputFormat::Text => print!("{text_report}"),
         OutputFormat::Json => {
-            // Inject the suppressed count after rendering so `Report` itself
-            // never gains fields (any new field breaks downstream exhaustive
-            // struct literals — a semver major). Format stays identical to
-            // `render_json` apart from the added key.
+            // Inject `suppressed` and the Layer 1 outcome after rendering so
+            // `Report` itself never gains fields (any new field breaks
+            // downstream exhaustive struct literals — a semver major). Format
+            // stays identical to `render_json` apart from the added keys.
             let mut json: serde_json::Value = serde_json::from_str(&report.render_json()?)?;
             if suppressed > 0 {
                 json["suppressed"] = serde_json::json!(suppressed);
             }
+            json["layer1"] = layer1;
             println!("{}", serde_json::to_string_pretty(&json)?);
         }
-        OutputFormat::Sarif => println!("{}", report.render_sarif()?),
+        OutputFormat::Sarif => {
+            println!(
+                "{}",
+                report.render_sarif_with_layer(Some(layer.status()), rejected_drops)?
+            );
+        }
     }
     if flags.output == OutputFormat::Text
         && let Some(answers) = layer.answers()
@@ -251,6 +291,17 @@ fn effective_fail_on(cli: Option<Severity>, policy: Severity) -> Severity {
     cli.unwrap_or(policy)
 }
 
+/// The Layer 1 outcome injected additively into JSON reports (issue #101):
+/// whether the decision layer ran, and how many `drop` decisions were
+/// rejected by the severity floor. Skipped/failed are surfaced with the
+/// same key so a degraded run is visible to machine consumers.
+fn layer1_outcome(layer: &DecisionLayer, rejected_drops: usize) -> serde_json::Value {
+    serde_json::json!({
+        "status": layer.status(),
+        "rejected_drops": rejected_drops,
+    })
+}
+
 /// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
 /// `RequestChanges` verdict all fail CI (exit 1). Only a clean approve exits 0.
 fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
@@ -263,9 +314,24 @@ fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_fail_on, gate_exit};
+    use super::{effective_fail_on, gate_exit, layer1_outcome};
+    use furet_cli::decision::DecisionLayer;
     use furet_cli::findings::Severity;
     use furet_cli::policy::Verdict;
+
+    #[test]
+    fn layer1_outcome_reports_status_and_rejected_drops() {
+        // Arrange: all three decision-layer states.
+        let skipped = DecisionLayer::Skipped;
+        let failed = DecisionLayer::Failed("call failed".to_string());
+        // Act + Assert: status string flows through; rejected_drops passes verbatim.
+        assert_eq!(layer1_outcome(&skipped, 0)["status"], "skipped");
+        assert_eq!(layer1_outcome(&failed, 0)["status"], "failed");
+        let outcome = layer1_outcome(&skipped, 2);
+        assert_eq!(outcome["rejected_drops"], 2);
+        // Failure carries the warning in the text header, not in the JSON key.
+        assert!(skipped.status() != failed.status());
+    }
 
     #[test]
     fn needs_human_verdict_exits_one() {

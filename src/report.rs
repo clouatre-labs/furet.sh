@@ -104,8 +104,19 @@ impl Report {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
-    /// Minimal SARIF 2.1.0 rendering.
+    /// Minimal SARIF 2.1.0 rendering (no Layer 1 outcome metadata).
     pub fn render_sarif(&self) -> anyhow::Result<String> {
+        self.render_sarif_with_layer(None, 0)
+    }
+
+    /// SARIF 2.1.0 with the Layer 1 outcome attached to the run's property
+    /// bag (issue #101): gate outcome stays out of SARIF `results` and is
+    /// surfaced as machine-readable run properties only.
+    pub fn render_sarif_with_layer(
+        &self,
+        layer1_status: Option<&str>,
+        rejected_drops: usize,
+    ) -> anyhow::Result<String> {
         use crate::rules::registry;
 
         let rules: Vec<serde_json::Value> = registry()
@@ -136,13 +147,28 @@ impl Report {
                 })
             })
             .collect();
+        let mut run_properties = serde_json::Map::new();
+        if let Some(status) = layer1_status {
+            run_properties.insert(
+                "layer1Status".to_string(),
+                serde_json::Value::String(status.to_string()),
+            );
+            run_properties.insert(
+                "rejectedDrops".to_string(),
+                serde_json::json!(rejected_drops),
+            );
+        }
+        let mut run = serde_json::json!({
+            "tool": { "driver": { "name": "furet", "rules": rules } },
+            "results": results,
+        });
+        if !run_properties.is_empty() {
+            run["properties"] = serde_json::Value::Object(run_properties);
+        }
         let sarif = serde_json::json!({
             "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
             "version": "2.1.0",
-            "runs": [{
-                "tool": { "driver": { "name": "furet", "rules": rules } },
-                "results": results,
-            }],
+            "runs": [run],
         });
         Ok(serde_json::to_string_pretty(&sarif)?)
     }

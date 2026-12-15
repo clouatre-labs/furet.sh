@@ -36,9 +36,11 @@ part of the existing CI.
 
 ## `eval/` — decision-layer calibration corpus
 
-`eval/` holds recorded answer envelopes for the Layer 1 decision model,
-replayed by `tests/eval_replay.rs` to calibrate the gate thresholds
-(SPEC §8.3). Each file is one JSON envelope named after its case:
+`eval/` holds recorded answer envelopes for the Layer 1 decision model
+(SPEC §8.3), stamped with the question wording they were recorded
+against. The replay harness (`tests/eval_replay.rs`) was removed in
+#103; the corpus stays as calibration data for keyed, on-demand runs.
+Each file is one JSON envelope named after its case:
 
 - `name` — string, must match the filename.
 - `wording_version` — the question wording the answers were recorded
@@ -54,10 +56,8 @@ replayed by `tests/eval_replay.rs` to calibrate the gate thresholds
   `approve`/`request_changes`/`needs_human`; `post_gate` lists the
   surviving findings as `{rule_id, severity}` after drops and
   escalations) or `{error}` with a substring of the expected
-  `parse_answers` failure for malformed-envelope cases.
-
-All values are synthetic and strictly off the default thresholds
-(0.65 / 0.30 / 0.75). The replay pins `Policy::default()` explicitly so a
-local `furet.toml` cannot skew outcomes; nightly
-(`nightly.yml`) stamps `wording_version` on both decision-layer metrics
-JSONL lines so recorded runs group by question wording.
+  `parse_answers` failure for malformed-envelope cases. A future replay
+  harness must pin `Policy::default()` explicitly so a local `furet.toml`
+  cannot skew outcomes; nightly (`nightly.yml`) stamps
+  `wording_version` on both decision-layer metrics JSONL lines so
+  recorded runs group by question wording.

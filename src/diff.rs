@@ -25,6 +25,35 @@ pub struct Hunk {
     pub added_lines: Vec<String>,
 }
 
+impl ChangedFile {
+    /// New-file line ranges covered by added lines (issue #102): the
+    /// `+start,count` side of every hunk header. Diff-mode review only
+    /// reports findings inside these ranges.
+    pub fn added_ranges(&self) -> Vec<(u32, u32)> {
+        self.hunks
+            .iter()
+            .filter_map(|h| hunk_added_range(&h.header))
+            .collect()
+    }
+}
+
+/// Parse the `+start,count` (count defaults to 1) side of an `@@` header.
+pub fn hunk_added_range(header: &str) -> Option<(u32, u32)> {
+    let spec = header.split_whitespace().find(|t| t.starts_with('+'))?;
+    let spec = spec.strip_prefix('+')?;
+    let (start, count) = match spec.split_once(',') {
+        Some((s, c)) => (s, c),
+        // `@@ -5 +5 @@` — single-line hunk.
+        None => (spec, "1"),
+    };
+    let start: u32 = start.parse().ok()?;
+    let count: u32 = count.parse().ok()?;
+    if count == 0 {
+        return None;
+    }
+    Some((start, start.saturating_add(count).saturating_sub(1)))
+}
+
 /// Which changes to diff.
 #[derive(Debug, Clone, Default)]
 pub enum DiffTarget {
@@ -39,12 +68,81 @@ pub enum DiffTarget {
 
 /// Run `git diff` for the target and parse the unified diff.
 pub fn changed_files(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Vec<ChangedFile>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
+    // The authoritative file list comes from `--name-status -z` (issue #99):
+    // NUL-delimited records survive paths with spaces/newlines and are
+    // immune to `diff.noprefix` config, because the status records carry
+    // bare paths. An unparseable record is a hard error (exit 2), never a
+    // silently skipped file.
+    let mut status_cmd = Command::new("git");
+    status_cmd
+        .arg("-C")
         .arg(repo_root)
+        .arg("-c")
+        .arg("core.quotePath=false")
         .arg("diff")
+        .arg("--name-status")
+        .arg("-z")
         .arg("--no-color")
-        .arg("--no-ext-diff");
+        .arg("--no-ext-diff")
+        // Explicit prefixes so a user's diff.noprefix=true cannot corrupt
+        // any prefixed output shape.
+        .arg("--src-prefix=a/")
+        .arg("--dst-prefix=b/");
+    push_target_args(&mut status_cmd, target);
+    let status_out = status_cmd
+        .output()
+        .context("failed to run git diff; is git installed?")?;
+    if !status_out.status.success() {
+        return Err(anyhow!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&status_out.stderr).trim()
+        ));
+    }
+    let paths = parse_name_status(&String::from_utf8_lossy(&status_out.stdout))?;
+
+    // Hunks and added lines come from the unified diff (used by rules and
+    // the decision layer); same explicit prefixes, so the `+++ b/` parse
+    // below is stable regardless of user config.
+    let mut hunks_cmd = Command::new("git");
+    hunks_cmd
+        .arg("-C")
+        .arg(repo_root)
+        .arg("-c")
+        .arg("core.quotePath=false")
+        .arg("diff")
+        // Zero context: added ranges must cover only truly added lines
+        // (issue #102), not the default ±3 context lines around them.
+        .arg("--unified=0")
+        .arg("--no-color")
+        .arg("--no-ext-diff")
+        .arg("--src-prefix=a/")
+        .arg("--dst-prefix=b/");
+    push_target_args(&mut hunks_cmd, target);
+    let hunks_out = hunks_cmd
+        .output()
+        .context("failed to run git diff; is git installed?")?;
+    if !hunks_out.status.success() {
+        return Err(anyhow!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&hunks_out.stderr).trim()
+        ));
+    }
+    let hunks_by_path = parse_unified_diff(&String::from_utf8_lossy(&hunks_out.stdout))
+        .into_iter()
+        .map(|f| (f.path, f.hunks))
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    Ok(paths
+        .into_iter()
+        .map(|path| ChangedFile {
+            hunks: hunks_by_path.get(&path).cloned().unwrap_or_default(),
+            path,
+        })
+        .collect())
+}
+
+/// Append the target-specific revision arguments to a `git diff` command.
+fn push_target_args(cmd: &mut Command, target: &DiffTarget) {
     match target {
         DiffTarget::WorkingTree => {
             cmd.arg("HEAD");
@@ -56,17 +154,101 @@ pub fn changed_files(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Ve
             cmd.arg(format!("{base}...{reference}"));
         }
     }
-    let output = cmd
+}
+
+/// Resolve the repository root once via `git rev-parse --show-toplevel`
+/// (issue #99). Failure is an environment error (exit 2 via main), never
+/// a gate failure: a review outside a repo or with a broken git must not
+/// be mistaken for a findings verdict.
+pub fn repo_root() -> anyhow::Result<std::path::PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
         .output()
-        .context("failed to run git diff; is git installed?")?;
+        .context("failed to run git rev-parse; is git installed?")?;
     if !output.status.success() {
         return Err(anyhow!(
-            "git diff failed: {}",
+            "not inside a git repository (git rev-parse --show-toplevel failed): {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(parse_unified_diff(&stdout))
+    let root = String::from_utf8(output.stdout.trim_ascii_end().to_vec())
+        .map_err(|e| anyhow!("git rev-parse output is not UTF-8: {e}"))?;
+    Ok(std::path::PathBuf::from(root))
+}
+
+/// Parse `git diff --name-status -z` output into changed-file paths
+/// (destination side). Returns an error on any record that does not match
+/// the status grammar — fail closed instead of skipping the file.
+/// Deletions are skipped (no added content to review).
+pub fn parse_name_status(output: &str) -> anyhow::Result<Vec<String>> {
+    let mut paths = Vec::new();
+    let mut tokens = output.split('\0').filter(|t| !t.is_empty());
+    while let Some(status) = tokens.next() {
+        let kind =
+            status_kind(status).ok_or_else(|| anyhow!("unparseable diff header: {status:?}"))?;
+        // Rename/copy records carry two paths (src, dst); all others one.
+        match kind {
+            'R' | 'C' => {
+                let src = tokens.next().ok_or_else(|| {
+                    anyhow!("unparseable diff header: rename record {status:?} has no paths")
+                })?;
+                let dst = tokens.next().ok_or_else(|| {
+                    anyhow!("unparseable diff header: rename record {status:?} has one path")
+                })?;
+                let _ = src;
+                if let Some(p) = strip_prefix_token(dst) {
+                    paths.push(p);
+                }
+            }
+            'D' => {
+                // Deleted file: consume its path, contribute nothing.
+                if tokens.next().is_none() {
+                    return Err(anyhow!(
+                        "unparseable diff header: deletion record {status:?} has no path"
+                    ));
+                }
+            }
+            _ => {
+                let path = tokens.next().ok_or_else(|| {
+                    anyhow!("unparseable diff header: status record {status:?} has no path")
+                })?;
+                if let Some(p) = strip_prefix_token(path) {
+                    paths.push(p);
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Validate a `-z` name-status token and return its status kind: one or
+/// two uppercase letters optionally followed by a rename/copy score
+/// (e.g. `M`, `AM`, `R100`).
+fn status_kind(status: &str) -> Option<char> {
+    let mut chars = status.chars();
+    let kind = chars.next()?;
+    if !kind.is_ascii_uppercase() {
+        return None;
+    }
+    let rest = chars.as_str();
+    let letters = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+    if !letters.chars().all(|c| c.is_ascii_uppercase()) || letters.len() > 1 {
+        return None;
+    }
+    Some(kind)
+}
+
+/// Strip the `a/` / `b/` diff prefixes from a path token, if present.
+fn strip_prefix_token(path: &str) -> Option<String> {
+    let stripped = path
+        .strip_prefix("a/")
+        .or_else(|| path.strip_prefix("b/"))
+        .unwrap_or(path);
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped.to_string())
+    }
 }
 
 /// Parse unified diff text into [`ChangedFile`] entries.
@@ -124,13 +306,25 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
 }
 
 /// Load the full content of a changed file for rule checking.
-/// Working-tree and staged targets read from disk (the tree already
-/// reflects those changes); a range target reads the file at the
-/// reference commit via `git show`.
+/// The working tree reads from disk; the staged target reads the index
+/// content via `git show :path` (issue #99) so a staged change hidden by
+/// a later unstaged edit is still reviewed; a range target reads the
+/// file at the reference commit via `git show`.
 pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option<String> {
     match target {
-        DiffTarget::WorkingTree | DiffTarget::Staged => {
-            std::fs::read_to_string(repo_root.join(path)).ok()
+        DiffTarget::WorkingTree => std::fs::read_to_string(repo_root.join(path)).ok(),
+        DiffTarget::Staged => {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(repo_root)
+                .arg("show")
+                .arg(format!(":{path}"))
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            String::from_utf8(output.stdout).ok()
         }
         DiffTarget::Range { reference, .. } => {
             let output = Command::new("git")
@@ -151,6 +345,36 @@ pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_name_status_handles_spaces_non_ascii_renames_and_deletions() {
+        // Arrange: NUL-delimited name-status output (forced explicit
+        // prefixes; paths carry no a/ or b/ prefix in status records),
+        // including a path with a space, a non-ASCII path, a rename and a
+        // deletion (diff.noprefix users get the same bare-path shape).
+        let output = "M\0src/my file.py\0A\0docs/r\u{e9}sum\u{e9}.md\0R100\0old name.rs\0new name.rs\0D\0src/gone.rs\0";
+        // Act
+        let paths = parse_name_status(output).unwrap();
+        // Assert: deletions contribute nothing; renames attribute the new path.
+        assert_eq!(
+            paths,
+            vec![
+                "src/my file.py".to_string(),
+                "docs/r\u{e9}sum\u{e9}.md".to_string(),
+                "new name.rs".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_name_status_rejects_unparseable_header_instead_of_skipping() {
+        // Arrange: a record whose status token is not a status grammar
+        // match (a bare path, as if the stream was misaligned).
+        let output = "M\0src/a.py\0src/suspicious-path-without-status.py\0";
+        // Act + Assert: hard error (exit 2 upstream), never a silent skip.
+        let err = parse_name_status(output).unwrap_err();
+        assert!(err.to_string().contains("unparseable diff header"));
+    }
 
     #[test]
     fn parse_unified_diff_retains_added_lines_with_prefix_stripped() {
@@ -231,5 +455,18 @@ rename to src/new.rs\n\
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "src/new.rs");
         assert_eq!(files[0].hunks[0].added_lines, vec!["let n = 1;"]);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::hunk_added_range;
+
+    #[test]
+    fn hunk_added_range_parses_start_count_and_single_line() {
+        assert_eq!(hunk_added_range("@@ -1,3 +1,4 @@"), Some((1, 4)));
+        assert_eq!(hunk_added_range("@@ -12 +42 @@"), Some((42, 42)));
+        assert_eq!(hunk_added_range("@@ -1,3 +7,0 @@"), None);
+        assert_eq!(hunk_added_range("+++ b/src/a.rs"), None);
     }
 }

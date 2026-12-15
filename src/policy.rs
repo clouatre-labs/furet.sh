@@ -111,7 +111,12 @@ fn severity_from_str(s: &str) -> Option<Severity> {
 /// `--policy` path, then repo-root `furet.toml`, then built-in defaults.
 /// First found wins; no merge semantics. Unknown keys produce warnings;
 /// an unsupported version is an environment error (exit 2).
-pub fn load(explicit: Option<&std::path::Path>) -> anyhow::Result<(Policy, Vec<String>)> {
+/// `repo_root` is the resolved `git rev-parse --show-toplevel` (issue #99)
+/// so a subdirectory invocation still finds the repo-root config.
+pub fn load(
+    explicit: Option<&std::path::Path>,
+    repo_root: &std::path::Path,
+) -> anyhow::Result<(Policy, Vec<String>)> {
     match explicit {
         Some(p) => {
             let text = std::fs::read_to_string(p)
@@ -119,9 +124,9 @@ pub fn load(explicit: Option<&std::path::Path>) -> anyhow::Result<(Policy, Vec<S
             parse_toml(&text, format!("{}", p.display()))
         }
         None => {
-            let repo = std::path::Path::new("furet.toml");
+            let repo = repo_root.join("furet.toml");
             if repo.is_file() {
-                let text = std::fs::read_to_string(repo)?;
+                let text = std::fs::read_to_string(&repo)?;
                 return parse_toml(&text, "repo furet.toml".to_string());
             }
             Ok((Policy::default(), Vec::new()))
@@ -244,9 +249,26 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
 }
 
 impl Policy {
-    /// Merge Layer 0 findings with deterministic `risk_area` and optional Layer 1 answers:
-    /// 1. Per-finding decisions: `drop` drops the finding, `escalate` raises it
-    ///    one step (capped at `issue`), `keep` keeps it unchanged.
+    /// Merge Layer 0 findings with deterministic `risk_area` and optional Layer 1 answers.
+    /// See [`Policy::apply_gate_with_outcome`] for the merge rules.
+    pub fn apply_gate(
+        &self,
+        findings: &mut Vec<Finding>,
+        risk_area: RiskArea,
+        answers: Option<&DecisionAnswers>,
+    ) -> Verdict {
+        self.apply_gate_with_outcome(findings, risk_area, answers).0
+    }
+
+    /// Same merge as [`Policy::apply_gate`], plus the number of rejected
+    /// `drop` decisions (drops aimed at `Severity::Issue` findings, which
+    /// the severity floor keeps — issue #101). The caller surfaces the
+    /// count in the report so a rejected drop is never invisible.
+    ///
+    /// Merge rules:
+    /// 1. Per-finding decisions: `drop` drops the finding (never one at
+    ///    `Severity::Issue` — the severity floor keeps it), `escalate`
+    ///    raises it one step (capped at `issue`), `keep` keeps it.
     /// 2. A routed `risk_area` with a surviving finding at/above its
     ///    `min_severity` yields that rule's verdict (`request_changes` or
     ///    `needs_human`) in both Layer 0 and Layer 1.
@@ -255,12 +277,13 @@ impl Policy {
     ///
     /// When `answers` is `None` (decision layer skipped or failed) every
     /// finding is kept; drops never happen without a decision layer.
-    pub fn apply_gate(
+    pub fn apply_gate_with_outcome(
         &self,
         findings: &mut Vec<Finding>,
         risk_area: RiskArea,
         answers: Option<&DecisionAnswers>,
-    ) -> Verdict {
+    ) -> (Verdict, usize) {
+        let mut rejected_drops = 0usize;
         if let Some(a) = answers
             && a.finding_decisions.len() == findings.len()
         {
@@ -268,7 +291,11 @@ impl Policy {
             for (f, d) in findings.drain(..).zip(&a.finding_decisions) {
                 let mut f = f;
                 match d.choice {
-                    crate::decision::Choice::Drop => continue,
+                    // Severity floor: the decision layer may never remove
+                    // a finding at Severity::Issue; a `drop` aimed at one
+                    // is kept and counted as a rejected override.
+                    crate::decision::Choice::Drop if f.severity < Severity::Issue => continue,
+                    crate::decision::Choice::Drop => rejected_drops += 1,
                     crate::decision::Choice::Escalate => {
                         f.severity = f.severity.next_up();
                     }
@@ -278,6 +305,17 @@ impl Policy {
             }
             *findings = kept;
         }
+        let verdict = self.gate_verdict(findings, risk_area, answers);
+        (verdict, rejected_drops)
+    }
+
+    /// Deterministic gate verdict for the (post-drop) findings.
+    fn gate_verdict(
+        &self,
+        findings: &[Finding],
+        risk_area: RiskArea,
+        answers: Option<&DecisionAnswers>,
+    ) -> Verdict {
         if let Some(rule) = self.risk.get(risk_area.as_str())
             && matches!(rule.verdict, Verdict::RequestChanges | Verdict::NeedsHuman)
             && findings.iter().any(|f| f.severity >= rule.min_severity)
@@ -360,9 +398,15 @@ money = { verdict = "request_changes", min_severity = "suggestion" }
     #[test]
     fn missing_explicit_file_is_an_error_but_defaults_load_cleanly() {
         // An explicitly requested missing policy file is a usage error.
-        assert!(load(Some(std::path::Path::new("/nonexistent/furet.toml"))).is_err());
+        assert!(
+            load(
+                Some(std::path::Path::new("/nonexistent/furet.toml")),
+                std::path::Path::new(".")
+            )
+            .is_err()
+        );
         // No explicit path (and no config files present) -> built-in defaults.
-        let (policy, warnings) = load(None).unwrap();
+        let (policy, warnings) = load(None, std::path::Path::new(".")).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(policy.version, 1);
         assert_eq!(policy.fail_on, Severity::Issue);
@@ -492,6 +536,28 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
             Verdict::Approve
         );
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn drop_choice_on_issue_finding_is_kept_and_recorded_as_rejected_override() {
+        // Arrange: the decision layer tries to drop an Issue finding (#101).
+        let policy = Policy::default();
+        let mut findings = vec![finding(Severity::Issue), finding(Severity::Info)];
+        let a = with_decisions(
+            answers(0.0),
+            &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
+        );
+        // Act
+        let (verdict, rejected) =
+            policy.apply_gate_with_outcome(&mut findings, RiskArea::None, Some(&a));
+        // Assert: the Issue finding survives the drop (severity floor); the
+        // info finding is still dropped and the override is recorded.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, Severity::Issue);
+        assert_eq!(rejected, 1);
+        // The surviving Issue finding fails the gate.
+        assert_eq!(verdict, Verdict::Approve);
+        assert!(findings.iter().any(|f| f.severity >= Severity::Issue));
     }
 
     #[test]
