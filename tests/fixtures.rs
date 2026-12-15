@@ -92,7 +92,7 @@ fn every_fixture_dir_matches_expected_findings() {
         .unwrap_or_else(|e| panic!("{rule_id}: parse expected.json: {e}"));
 
         // Assert: severity is a rule-level property, asserted once; the
-        // finding set is the set of files where the rule fires.
+        // finding list asserts per-file multiplicity by repeating a file
         assert_eq!(
             expected.severity,
             rule.meta().severity.as_str(),
@@ -117,15 +117,13 @@ fn every_fixture_dir_matches_expected_findings() {
                 .expect("utf8 file name")
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
-            if !rule.check_with(&name, &content, &ctx).is_empty() {
+            for _ in rule.check_with(&name, &content, &ctx) {
                 actual.push(name.clone());
             }
         }
         actual.sort();
-        actual.dedup();
         let mut expected_files = expected.findings;
         expected_files.sort();
-        expected_files.dedup();
         assert_eq!(
             actual, expected_files,
             "fixture mismatch for rule {rule_id}"
