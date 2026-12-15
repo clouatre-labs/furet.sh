@@ -263,6 +263,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
 | **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io and Homebrew | **Done** |
 | **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.3.1 | Explicitly deferred |
+| **Deferred — fuzz** | cargo-fuzz target over diff parsing runs weekly (`.github/workflows/fuzz.yml`) | findings triaged as bugs, not gates | Explicitly deferred |
 
 ## 15. Risks and mitigations
 

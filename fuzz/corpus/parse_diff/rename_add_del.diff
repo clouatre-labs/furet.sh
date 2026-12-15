@@ -1,0 +1,14 @@
+diff --git a/src/main.rs b/src/main.rs
+index 1234567..89abcde 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,3 +1,4 @@
+ fn main() {
+-    println!("hello");
++    println!("hello, world");
++    Ok(())
+ }
+diff --git a/docs/guide.md b/docs/manual/guide.md
+similarity index 90%
+rename from docs/guide.md
+rename to docs/manual/guide.md
