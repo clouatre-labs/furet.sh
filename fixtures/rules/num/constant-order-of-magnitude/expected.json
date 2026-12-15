@@ -1,1 +1,1 @@
-{ "severity": "warning", "findings": ["positive.sol"] }
+{ "severity": "warning", "findings": ["positive.sol", "positive.sol"] }
