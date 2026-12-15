@@ -59,6 +59,14 @@ impl Rule for MissingPermission {
         is_workflow(path)
     }
 
+    fn whole_file(&self) -> bool {
+        // File-level rule (issue #105): the finding anchors at the `gh`
+        // usage line, which a trigger-only or unrelated edit may leave
+        // untouched. Evidence is aggregated over the whole file, so the
+        // rule must not be narrowed to added lines.
+        true
+    }
+
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {
         let Some(usage) = GH_WRITE_USAGE.find(content) else {
             return Vec::new();
@@ -105,6 +113,14 @@ impl Rule for PullRequestTarget {
 
     fn applies(&self, path: &str) -> bool {
         is_workflow(path)
+    }
+
+    fn whole_file(&self) -> bool {
+        // File-level rule (issue #105): the finding anchors at the
+        // untrusted checkout line, which a trigger-only change leaves
+        // untouched. Evidence is aggregated over the whole file, so the
+        // rule must not be narrowed to added lines.
+        true
     }
 
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {

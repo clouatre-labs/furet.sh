@@ -768,6 +768,65 @@ fn review_nul_byte_file_is_still_reviewed() {
 }
 
 #[test]
+fn review_trigger_only_change_fires_pull_request_target() {
+    // Arrange: a workflow that checks out PR-head code under `pull_request`,
+    // then a trigger-only switch to `pull_request_target` (issue #105). The
+    // added range covers only the trigger line, but the whole-file rule
+    // anchors at the untouched checkout line.
+    let dir = fresh_git_repo();
+    let wf = |trigger: &str| {
+        format!(
+            "name: ci\non:\n  {trigger}:\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n      - run: make test\n"
+        )
+    };
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    fs::write(dir.join(".github/workflows/ci.yml"), wf("pull_request")).unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "ci"]));
+    fs::write(
+        dir.join(".github/workflows/ci.yml"),
+        wf("pull_request_target"),
+    )
+    .unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: the rule fires despite the flagged checkout line being untouched.
+    assert_eq!(code, 1, "stderr: {stderr}\nstdout: {stdout}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let findings = parsed["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["rule_id"] == "wf/pull-request-target"
+                && f["file"] == ".github/workflows/ci.yml"),
+        "findings: {findings:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_deletion_only_edit_does_not_resurrect_pre_existing_issue() {
+    // Arrange: a committed file with a pre-existing percent-bounds issue on
+    // line 1 and a removable comment; the change deletes only the comment
+    // line (issue #105). Hunks exist with zero added lines, so the file
+    // must stay line-scoped instead of falling back to full review.
+    let dir = fresh_git_repo();
+    fs::write(dir.join("metrics.py"), "percent = 150\n# marker comment\n").unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]));
+    fs::write(dir.join("metrics.py"), "percent = 150\n").unwrap();
+    assert!(run_git(&dir, &["add", "-A"]));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: the pre-existing issue (line 1, untouched) stays filtered.
+    assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
+    assert!(!stdout.contains("num/percent-bounds"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn review_closed_stdout_pipe_exits_zero_not_panic() {
     // Arrange: a diff with enough findings to exceed the pipe buffer, so
     // the report write hits EPIPE after `head -c 1` exits (issue #105).
