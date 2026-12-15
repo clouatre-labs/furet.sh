@@ -22,6 +22,10 @@ const GENERATED_PATTERNS: &[&str] = &[
     "poetry.lock",
 ];
 
+/// Data formats where a large line count is normal and not a review
+/// smell (issue #106): skipping them keeps the oversize rule high-signal.
+const DATA_PATTERNS: &[&str] = &[".json", ".jsonc", ".lock", ".patch", ".diff", ".svg"];
+
 /// Flag files that exceed a line-count threshold.
 pub struct OversizeFile;
 
@@ -37,8 +41,11 @@ impl Rule for OversizeFile {
         &META
     }
 
-    fn applies(&self, _path: &str) -> bool {
-        true
+    fn applies(&self, path: &str) -> bool {
+        // Data files (JSON blobs, patches, lockfiles, SVGs, minified
+        // bundles) are routinely huge by construction; a 400-line
+        // threshold there is noise, not signal (issue #106).
+        !is_data_file(path)
     }
 
     fn whole_file(&self) -> bool {
@@ -46,7 +53,7 @@ impl Rule for OversizeFile {
     }
 
     fn check(&self, path: &str, content: &str) -> Vec<Finding> {
-        if is_generated(path) {
+        if is_generated(path) || is_data_file(path) {
             return Vec::new();
         }
         let lines = content.lines().count();
@@ -80,6 +87,13 @@ fn is_generated(path: &str) -> bool {
     GENERATED_PATTERNS
         .iter()
         .any(|p| normalized.ends_with(p) || name == *p)
+}
+
+/// Flag paths that look like data rather than reviewable source.
+fn is_data_file(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    DATA_PATTERNS.iter().any(|p| normalized.ends_with(p)) || name.contains(".min.")
 }
 
 impl Rule for GeneratedFile {

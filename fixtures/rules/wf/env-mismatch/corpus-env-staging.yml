@@ -1,0 +1,8 @@
+name: corpus-staging
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04-arm
+    environment: staging
+    steps:
+      - run: ./deploy.sh

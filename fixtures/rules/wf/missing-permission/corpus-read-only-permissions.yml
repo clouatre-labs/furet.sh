@@ -1,0 +1,9 @@
+name: corpus-read-only
+on: push
+permissions:
+  contents: read
+jobs:
+  triage:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr merge --auto "$PR"

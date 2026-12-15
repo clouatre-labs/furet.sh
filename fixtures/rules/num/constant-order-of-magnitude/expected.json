@@ -1,1 +1,1 @@
-{ "severity": "warning", "findings": ["positive.sol", "positive.sol"] }
+{ "severity": "warning", "findings": ["positive.sol", "positive.sol", "corpus-wei-floor.sol", "corpus-absurd-eth.ts"] }

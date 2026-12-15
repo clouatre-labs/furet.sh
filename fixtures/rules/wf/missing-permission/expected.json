@@ -1,1 +1,1 @@
-{ "severity": "issue", "findings": ["positive.yml"] }
+{ "severity": "issue", "findings": ["positive.yml", "corpus-gh-api.yml", "corpus-read-only-permissions.yml"] }

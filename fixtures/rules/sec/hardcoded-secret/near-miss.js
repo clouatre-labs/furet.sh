@@ -9,6 +9,8 @@ const config = {
   notAJwt: "eyJhbGciOiJIUzI1NiJ9",
   // Database URL without inline credentials.
   dbUrl: "postgres://localhost:5432/app",
+  // Runbook prose quoting the PEM header mid-line must not fire (issue #106).
+  runbookNote: "if a line reads \"-----BEGIN RSA PRIVATE KEY-----\" in the logs, rotate the key",
 };
 module.exports = config;
 const TOO_SHORT = "ghp_abc";

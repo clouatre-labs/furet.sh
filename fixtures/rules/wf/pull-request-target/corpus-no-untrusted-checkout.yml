@@ -1,0 +1,9 @@
+name: corpus-safe-checkout
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: make lint

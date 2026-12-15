@@ -20,6 +20,7 @@ env:
 jobs:
   release:
     name: Publish and Release
+    environment: release
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
     permissions:
       contents: write   # create the GitHub Release

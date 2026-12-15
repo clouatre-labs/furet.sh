@@ -1,0 +1,9 @@
+name: corpus-dom-dow
+on:
+  schedule:
+    - cron: "0 0 15 * 1"
+jobs:
+  nightly:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make report

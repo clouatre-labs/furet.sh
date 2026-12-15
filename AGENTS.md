@@ -11,7 +11,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 ```sh
 # build:  cargo build --release
 # test:   cargo test
-# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint
+# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories licenses && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint
 # format: cargo fmt
 # run:    cargo run -- review --base main   (or scan / rules list / policy validate)
 ```

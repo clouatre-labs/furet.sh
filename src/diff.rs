@@ -485,6 +485,19 @@ mod tests {
     }
 
     #[test]
+    fn status_kind_rejects_non_status_tokens() {
+        // Arrange: tokens that are not valid name-status kinds.
+        // Act + Assert: `??` (untracked) and lowercase kinds are rejected
+        // fail-closed rather than parsed as a status (pinning test for the
+        // fixed behavior; see issue #106) while valid kinds still parse.
+        assert_eq!(status_kind("??"), None);
+        assert_eq!(status_kind("?"), None);
+        assert_eq!(status_kind("m"), None);
+        assert_eq!(status_kind("R100"), Some('R'));
+        assert_eq!(status_kind("M"), Some('M'));
+    }
+
+    #[test]
     fn parse_unified_diff_retains_added_lines_with_prefix_stripped() {
         let diff = "diff --git a/src/a.rs b/src/a.rs\n\
 +++ b/src/a.rs\n\

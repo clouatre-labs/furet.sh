@@ -1,0 +1,7 @@
+name: corpus-no-gh
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: cargo test

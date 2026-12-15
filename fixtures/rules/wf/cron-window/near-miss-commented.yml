@@ -1,0 +1,8 @@
+name: commented
+on: push
+jobs:
+  nightly:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      # - cron: "0 0 1 * 1"
+      - run: make report

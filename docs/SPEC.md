@@ -102,7 +102,7 @@ src/
 ├── report.rs        # text/JSON/SARIF renderers
 └── scan.rs          # whole-tree scan
 fixtures/            # eval corpus: files + expected findings
-tests/               # CLI, fixture-gate, and eval-replay tests
+tests/               # CLI and fixture-gate tests
 ```
 
 ## 7. Layer 0 — Deterministic findings engine
@@ -119,7 +119,7 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 | **Fail-open parsing** | `parse/fail-open-cast` (TS `as` / Rust `as` casts permissive-first), `parse/unknown-to-permissive` (match arms mapping unknown input to the live/enabled branch) | Regex-based at PoC; tree-sitter later |
 | **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` | Narrow, high-precision rules only |
 | **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |
-| **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` | M0, done. Gates Layer 1 |
+| **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` (data formats — JSON, lockfiles, patches, SVGs, minified bundles — are out of scope; issue #106) | M0, done. Gates Layer 1 |
 
 Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. Whole-file rules (the `hygiene/*` family) are exempt: their findings anchor at line 1 and fire whenever the file is part of the diff (#105). Files whose diff carries no line hunks (pure renames, mode-only or binary changes) are also reviewed in full, since there is no added-range evidence to narrow to. Untracked files are out of review scope: `review` only sees paths named by `git diff`, while `scan` covers tracked plus untracked-but-not-ignored files. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one, never following symlinks.
 
@@ -310,7 +310,7 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 
 **Context.** aptu tuned gate behavior in prompt prose, biasing toward empty findings (audit root cause 3).
 **Decision.** All tuning lives in a versioned `furet.toml`, diffed in PRs like code. No prompt overrides.
-**Consequences.** Gate behavior is exercised by the eval-replay suite and reversible without a release.
+**Consequences.** Gate behavior is exercised by the recorded calibration corpus in `fixtures/eval/` (the replay harness was removed in #103) and reversible without a release.
 
 ### ADR-4 — Regex rules, fixture-gated; tree-sitter deferred (accepted)
 

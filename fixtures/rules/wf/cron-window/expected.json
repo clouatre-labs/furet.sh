@@ -1,1 +1,1 @@
-{ "severity": "warning", "findings": ["positive.yml"] }
+{ "severity": "warning", "findings": ["positive.yml", "corpus-cron-4-fields.yml", "corpus-cron-dom-dow.yml"] }

@@ -1,0 +1,7 @@
+name: corpus-gh-api
+on: push
+jobs:
+  release:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh api repos/x/y/releases --input meta.json

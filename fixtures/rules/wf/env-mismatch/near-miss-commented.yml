@@ -1,0 +1,8 @@
+name: commented
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04-arm
+    # environment: production
+    steps:
+      - run: ./deploy.sh
