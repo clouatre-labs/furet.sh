@@ -168,7 +168,7 @@ impl Rule for CronWindow {
                 ))
             } else if field_is_restricted(fields[2]) && field_is_restricted(fields[4]) {
                 Some(format!(
-                    "cron `{expr}` restricts both day-of-month and day-of-week; cron AND semantics make it fire only when both match (e.g. once every few years), which is almost never intended"
+                    "cron `{expr}` restricts both day-of-month and day-of-week; when both fields are restricted cron uses OR semantics, firing when either matches (e.g. every 1st of the month plus every Monday), which is rarely intended"
                 ))
             } else {
                 None
@@ -272,5 +272,26 @@ mod tests {
         // Assert: the block-form name resolves and fires once.
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, "wf/env-mismatch");
+    }
+}
+
+#[cfg(test)]
+mod cron_tests {
+    use super::*;
+    use crate::rules::RuleContext;
+
+    #[test]
+    fn cron_message_states_or_semantics_for_both_restricted_days() {
+        // Arrange: schedule restricting both day-of-month and day-of-week.
+        let rule = CronWindow;
+        let content = "on:\n  schedule:\n    - cron: '0 0 1 * 1'\n";
+        // Act
+        let findings = rule.check("positive.yml", content);
+        // Assert: message describes crontab(5) OR semantics, not AND.
+        assert_eq!(findings.len(), 1);
+        let msg = &findings[0].message;
+        assert!(msg.contains("OR semantics"), "message: {msg}");
+        assert!(msg.contains("either matches"), "message: {msg}");
+        assert!(!msg.contains("AND semantics"), "message: {msg}");
     }
 }

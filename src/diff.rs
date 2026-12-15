@@ -25,6 +25,35 @@ pub struct Hunk {
     pub added_lines: Vec<String>,
 }
 
+impl ChangedFile {
+    /// New-file line ranges covered by added lines (issue #102): the
+    /// `+start,count` side of every hunk header. Diff-mode review only
+    /// reports findings inside these ranges.
+    pub fn added_ranges(&self) -> Vec<(u32, u32)> {
+        self.hunks
+            .iter()
+            .filter_map(|h| hunk_added_range(&h.header))
+            .collect()
+    }
+}
+
+/// Parse the `+start,count` (count defaults to 1) side of an `@@` header.
+pub fn hunk_added_range(header: &str) -> Option<(u32, u32)> {
+    let spec = header.split_whitespace().find(|t| t.starts_with('+'))?;
+    let spec = spec.strip_prefix('+')?;
+    let (start, count) = match spec.split_once(',') {
+        Some((s, c)) => (s, c),
+        // `@@ -5 +5 @@` — single-line hunk.
+        None => (spec, "1"),
+    };
+    let start: u32 = start.parse().ok()?;
+    let count: u32 = count.parse().ok()?;
+    if count == 0 {
+        return None;
+    }
+    Some((start, start.saturating_add(count).saturating_sub(1)))
+}
+
 /// Which changes to diff.
 #[derive(Debug, Clone, Default)]
 pub enum DiffTarget {
@@ -81,6 +110,9 @@ pub fn changed_files(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Ve
         .arg("-c")
         .arg("core.quotePath=false")
         .arg("diff")
+        // Zero context: added ranges must cover only truly added lines
+        // (issue #102), not the default ±3 context lines around them.
+        .arg("--unified=0")
         .arg("--no-color")
         .arg("--no-ext-diff")
         .arg("--src-prefix=a/")
@@ -423,5 +455,18 @@ rename to src/new.rs\n\
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "src/new.rs");
         assert_eq!(files[0].hunks[0].added_lines, vec!["let n = 1;"]);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::hunk_added_range;
+
+    #[test]
+    fn hunk_added_range_parses_start_count_and_single_line() {
+        assert_eq!(hunk_added_range("@@ -1,3 +1,4 @@"), Some((1, 4)));
+        assert_eq!(hunk_added_range("@@ -12 +42 @@"), Some((42, 42)));
+        assert_eq!(hunk_added_range("@@ -1,3 +7,0 @@"), None);
+        assert_eq!(hunk_added_range("+++ b/src/a.rs"), None);
     }
 }

@@ -115,9 +115,11 @@ fn scan_exit_code_one_when_fail_on_severity_present() {
 /// Create a temp git repo with a `main` branch (one clean commit) and a
 /// `feat` branch carrying one committed secret file. Returns the repo dir.
 fn git_repo_with_branch_secret() -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "furet-test-repo-{}-{}",
+        "furet-test-repo-{}-{}-{}",
         std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -419,6 +421,115 @@ fn review_outside_a_git_repo_exits_two_not_one() {
     assert!(
         stderr.contains("not inside a git repository"),
         "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_inside_a_repo_skips_gitignored_files_and_keeps_tracked_ones() {
+    // Arrange: a git repo with an untracked file and a gitignored file,
+    // each containing a secret.
+    let dir = std::env::temp_dir().join(format!("furet-gitignore-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    assert!(git(&["init", "-b", "main"]).status.success());
+    fs::write(dir.join(".gitignore"), "ignored.py\n").unwrap();
+    fs::write(
+        dir.join("tracked.py"),
+        "api_key = \"0123456789abcdef0123456789abc123\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ignored.py"),
+        "api_key = \"0123456789abcdef0123456789abc456\"\n",
+    )
+    .unwrap();
+    // Act: scan the repo.
+    let out = bin()
+        .args(["scan", dir.to_str().unwrap(), "--output", "json"])
+        .output()
+        .expect("run furet scan");
+    // Assert: the tracked file is scanned; the gitignored file is not.
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let files: Vec<&str> = parsed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().all(|f| f.ends_with("tracked.py")),
+        "files: {files:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_diff_mode_reports_only_added_lines_not_context_lines() {
+    // Arrange: base has a secret far from any later edit; the branch only
+    // appends clean lines near the end (issue #102: added-lines-only).
+    let dir = std::env::temp_dir().join(format!("furet-context-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(".no-hooks")).unwrap();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    for args in [
+        ["init", "-b", "main"].as_slice(),
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["config", "core.hookspath", ".no-hooks"],
+    ] {
+        assert!(git(args).status.success(), "git {args:?} failed");
+    }
+    // Base: secret on line 1, then 20 clean lines.
+    let mut body = String::from("api_key = \"0123456789abcdef0123456789abc000\"\n");
+    for i in 1..=20 {
+        body.push_str(&format!("clean_{i} = {i}\n"));
+    }
+    fs::write(dir.join("code.py"), &body).unwrap();
+    assert!(git(&["add", "-A"]).status.success());
+    assert!(
+        git(&["commit", "--no-gpg-sign", "-m", "base"])
+            .status
+            .success()
+    );
+    // Branch: append one clean line (hunk only touches the tail).
+    fs::write(dir.join("code.py"), format!("{body}clean_21 = 21\n")).unwrap();
+    assert!(git(&["add", "-A"]).status.success());
+    assert!(
+        git(&["commit", "--no-gpg-sign", "-m", "feat"])
+            .status
+            .success()
+    );
+    // Act
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: the untouched (context) secret does not fail the diff review.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -162,14 +162,25 @@ fn review(
     let files = changed_files(&repo_root, &target)?;
 
     // Apply path-applicable rules to the full content of each changed
-    // file; unreadable or binary files contribute path-only checks.
+    // file, but report findings only on added lines (issue #102): a
+    // defect on an untouched context line is pre-existing, not introduced
+    // by this diff. Unreadable or binary files contribute path-only checks.
     let rules = registry();
     let ctx = furet_cli::rules::load_context(&repo_root);
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
+        let ranges = f.added_ranges();
         let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            findings.extend(r.check_with(&f.path, &content, &ctx));
+            findings.extend(
+                r.check_with(&f.path, &content, &ctx)
+                    .into_iter()
+                    .filter(|finding| {
+                        ranges
+                            .iter()
+                            .any(|&(start, end)| finding.line >= start && finding.line <= end)
+                    }),
+            );
         }
     }
 
