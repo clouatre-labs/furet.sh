@@ -29,7 +29,16 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_human: Option<f64>,
     pub findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<Timing>,
     pub summary: Summary,
+}
+
+/// Optional per-rule and total wall-clock timing (milliseconds).
+#[derive(Debug, Serialize)]
+pub struct Timing {
+    pub duration_ms: f64,
+    pub rules_ms: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +66,7 @@ impl Report {
                 by_severity,
             },
             findings,
+            timing: None,
         }
     }
 
@@ -72,6 +82,15 @@ impl Report {
         self.verdict = Some(verdict.to_string());
         self.risk_area = Some(risk_area.to_string());
         self.needs_human = needs_human;
+        self
+    }
+
+    /// Attach per-rule and total wall-clock timing (JSON only; text/SARIF unchanged).
+    pub fn with_timing(mut self, duration_ms: f64, rules_ms: BTreeMap<String, f64>) -> Self {
+        self.timing = Some(Timing {
+            duration_ms,
+            rules_ms,
+        });
         self
     }
 
@@ -159,6 +178,7 @@ fn sarif_level(severity: Severity) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::Report;
+    use std::collections::BTreeMap;
 
     #[test]
     fn report_new_omits_optional_gate_fields_in_json() {
@@ -184,5 +204,19 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+    }
+
+    #[test]
+    fn report_with_timing_serializes_fields_in_json_and_omits_when_absent() {
+        let mut rules_ms = BTreeMap::new();
+        rules_ms.insert("sec/hardcoded-secret".to_string(), 1.5);
+        let report = Report::new(Vec::new()).with_timing(3.0, rules_ms);
+        let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
+        assert_eq!(json["timing"]["duration_ms"], 3.0);
+        assert_eq!(json["timing"]["rules_ms"]["sec/hardcoded-secret"], 1.5);
+        assert!(json.get("timing").is_some());
+        let bare: serde_json::Value =
+            serde_json::from_str(&Report::new(Vec::new()).render_json().unwrap()).unwrap();
+        assert!(bare.get("timing").is_none());
     }
 }

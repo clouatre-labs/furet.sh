@@ -179,11 +179,13 @@ furet review [REFERENCE]     Find defects in the working tree (default), staged 
   --output <text|json|sarif> Output format (default: text)
   --no-model                 Force Layer 0 only
   --policy <PATH>            Policy table override
+  --verbose                  Print a timing summary (rules, files, ms) to stderr
 
 furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."
   --fail-on <SEV>            Same semantics as review
   --exclude <PREFIX>         Repeatable path excludes (matches component or suffix)
   --output <text|json|sarif> Output format (default: text)
+  --verbose                  Print a timing summary (rules, files, ms) to stderr
 
 furet policy validate        Validate the policy table and print the effective config
   --policy <PATH>            Optional policy table path
@@ -216,6 +218,7 @@ With `--output json` on `review` or `scan`, stdout is a single self-contained JS
 
 - Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
 - Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `risk_area`, and `needs_human` (omitted when Layer 1 did not run).
+- Optional timing (additive; may be `null`/omitted by older producers): `timing` with `duration_ms` (total wall-clock milliseconds) and `rules_ms` (per-rule milliseconds keyed by rule id). Text and SARIF output never include timing; SARIF renders independently of `timing`.
 - SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
 ## 10. Configuration

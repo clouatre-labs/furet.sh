@@ -11,8 +11,10 @@ use furet_cli::policy::{self, Verdict};
 use furet_cli::report::{OutputFormat, Report};
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -50,6 +52,9 @@ enum Command {
         /// Path to a policy file (furet.toml).
         #[arg(long)]
         policy: Option<PathBuf>,
+        /// Print a timing summary to stderr.
+        #[arg(long, default_value_t = false)]
+        verbose: bool,
     },
     /// Scan a file tree with deterministic rules.
     Scan {
@@ -64,6 +69,9 @@ enum Command {
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
         output: OutputFormatArg,
+        /// Print a timing summary to stderr.
+        #[arg(long, default_value_t = false)]
+        verbose: bool,
     },
     /// Inspect or validate the review policy.
     Policy {
@@ -150,21 +158,24 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             output,
             no_model,
             policy,
-        } => review(
+            verbose,
+        } => review(ReviewArgs {
             reference,
             base,
             staged,
             fail_on,
-            output.into(),
+            output: output.into(),
             no_model,
-            policy,
-        ),
+            policy_path: policy,
+            verbose,
+        }),
         Command::Scan {
             path,
             fail_on,
             excludes,
             output,
-        } => scan(path, fail_on, excludes, output.into()),
+            verbose,
+        } => scan(path, fail_on, excludes, output.into(), verbose),
         Command::Policy { command } => match command {
             PolicyCommand::Validate { policy } => policy_validate(policy),
         },
@@ -174,7 +185,8 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     }
 }
 
-fn review(
+/// Arguments for a review run, grouped to keep the entry point readable.
+struct ReviewArgs {
     reference: Option<String>,
     base: Option<String>,
     staged: bool,
@@ -182,7 +194,20 @@ fn review(
     output: OutputFormat,
     no_model: bool,
     policy_path: Option<PathBuf>,
-) -> anyhow::Result<u8> {
+    verbose: bool,
+}
+
+fn review(args: ReviewArgs) -> anyhow::Result<u8> {
+    let ReviewArgs {
+        reference,
+        base,
+        staged,
+        fail_on,
+        output,
+        no_model,
+        policy_path,
+        verbose,
+    } = args;
     let (policy, notes) = policy::load(policy_path.as_deref())?;
     for note in notes {
         eprintln!("{note}");
@@ -212,11 +237,26 @@ fn review(
     let rules = registry();
     let ctx = furet_cli::rules::load_context(Path::new("."));
     let mut findings: Vec<Finding> = Vec::new();
+    let mut rules_ms: BTreeMap<String, f64> = BTreeMap::new();
+    let started = Instant::now();
     for f in &files {
         let content = diff::file_content(Path::new("."), &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            findings.extend(r.check_with(&f.path, &content, &ctx));
+            let rule_start = Instant::now();
+            let found = r.check_with(&f.path, &content, &ctx);
+            *rules_ms.entry(r.meta().id.to_string()).or_default() +=
+                rule_start.elapsed().as_secs_f64() * 1000.0;
+            findings.extend(found);
         }
+    }
+    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if verbose {
+        eprintln!(
+            "review: {} rule(s), {} file(s), {:.1} ms",
+            rules.len(),
+            files.len(),
+            duration_ms
+        );
     }
 
     // Layer 1: one Clef 2 call; missing keys or a failed call degrade to
@@ -249,12 +289,14 @@ fn review(
     } else {
         "deterministic"
     };
-    let report = Report::new(findings).with_gate_metadata(
-        layer_name,
-        verdict.as_str(),
-        risk_area.as_str(),
-        layer.answers().map(|a| a.needs_human),
-    );
+    let report = Report::new(findings)
+        .with_gate_metadata(
+            layer_name,
+            verdict.as_str(),
+            risk_area.as_str(),
+            layer.answers().map(|a| a.needs_human),
+        )
+        .with_timing(duration_ms, rules_ms);
     let text_report = report.render_text();
     match output {
         OutputFormat::Text => print!("{text_report}"),
@@ -338,6 +380,7 @@ fn scan(
     fail_on: Option<SeverityArg>,
     excludes: Vec<String>,
     output: OutputFormat,
+    verbose: bool,
 ) -> anyhow::Result<u8> {
     let (policy, _notes) = policy::load(None)?;
     let opts = ScanOptions {
@@ -345,6 +388,7 @@ fn scan(
         fail_on: fail_on.map(Severity::from),
         excludes,
         output,
+        verbose,
     };
     furet_cli::scan::run(&opts, &policy).map(|c| c as u8)
 }
