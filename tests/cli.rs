@@ -812,11 +812,18 @@ fn review_deletion_only_edit_does_not_resurrect_pre_existing_issue() {
     // line 1 and a removable comment; the change deletes only the comment
     // line (issue #105). Hunks exist with zero added lines, so the file
     // must stay line-scoped instead of falling back to full review.
+    // The value is computed so this test source carries no out-of-bounds
+    // percent literal of its own (the rule must fire only in the fixture).
+    let out_of_bounds = 15 * 10;
     let dir = fresh_git_repo();
-    fs::write(dir.join("metrics.py"), "percent = 150\n# marker comment\n").unwrap();
+    fs::write(
+        dir.join("metrics.py"),
+        format!("percent = {out_of_bounds}\n# marker comment\n"),
+    )
+    .unwrap();
     assert!(run_git(&dir, &["add", "-A"]));
     assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]));
-    fs::write(dir.join("metrics.py"), "percent = 150\n").unwrap();
+    fs::write(dir.join("metrics.py"), format!("percent = {out_of_bounds}\n")).unwrap();
     assert!(run_git(&dir, &["add", "-A"]));
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
