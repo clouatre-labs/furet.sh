@@ -67,11 +67,11 @@ fn scan_empty_dir_exits_zero_with_zero_findings() {
 }
 
 #[test]
-fn rules_list_includes_all_rules_with_severity_and_override() {
+fn rules_list_includes_all_rules_with_severity() {
     // Arrange: the binary.
     // Act: list rules.
     let out = bin().args(["rules", "list"]).output().expect("run furet");
-    // Assert: exit 0; output covers every rule family, severity, override status.
+    // Assert: exit 0; output covers every rule family and severity.
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
     for id in [
@@ -91,8 +91,7 @@ fn rules_list_includes_all_rules_with_severity_and_override() {
     }
     assert!(stdout.contains("severity: issue"));
     assert!(stdout.contains("severity: warning"));
-    assert!(stdout.contains("override: explicit policy override required to disable"));
-    assert!(stdout.contains("override: disallowable via policy"));
+    assert!(!stdout.contains("override:"));
 }
 
 #[test]
