@@ -1,3 +1,1 @@
-[
-  { "rule_id": "hygiene/generated-file", "severity": "info", "file": "positive.min.js" }
-]
+{ "severity": "info", "findings": ["positive.min.js"] }

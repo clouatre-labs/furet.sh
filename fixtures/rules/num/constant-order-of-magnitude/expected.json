@@ -1,4 +1,1 @@
-[
-  { "rule_id": "num/constant-order-of-magnitude", "severity": "warning", "file": "positive.sol" },
-  { "rule_id": "num/constant-order-of-magnitude", "severity": "warning", "file": "positive.sol" }
-]
+{ "severity": "warning", "findings": ["positive.sol"] }

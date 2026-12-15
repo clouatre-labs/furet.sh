@@ -1,4 +1,1 @@
-[
-  { "rule_id": "sec/hardcoded-secret", "severity": "issue", "file": "positive.js" },
-  { "rule_id": "sec/hardcoded-secret", "severity": "issue", "file": "positive.js" }
-]
+{ "severity": "issue", "findings": ["positive.js"] }

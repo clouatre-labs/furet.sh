@@ -1,8 +1,1 @@
-[
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive-same-line-parse-nullish-cast.ts" },
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.cts" },
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.mjs" },
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.mts" },
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.rs" },
-  { "rule_id": "parse/fail-open-cast", "severity": "suggestion", "file": "positive.ts" }
-]
+{ "severity": "suggestion", "findings": ["positive-same-line-parse-nullish-cast.ts", "positive.cts", "positive.mjs", "positive.mts", "positive.rs", "positive.ts"] }
