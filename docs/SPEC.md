@@ -87,7 +87,7 @@ git diff / working tree
 ```text
 src/
 ├── main.rs          # CLI (clap derive)
-├── lib.rs           # library root
+├── lib.rs           # library root (internal, not a stable API)
 ├── diff.rs          # git plumbing: unified diff parsing
 ├── findings.rs      # Finding type, severity, confidence
 ├── rules/           # Layer 0: one module per rule family
@@ -337,3 +337,9 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 **Context.** Several aptu-era surfaces were candidates; each fails KISS or the audit evidence.
 **Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices.
 **Consequences.** No plugin registry, no provider abstraction, nothing hosted: a binary and an optional Action wrapper.
+
+### ADR-7 — Library surface internal, semver-checks dropped (accepted)
+
+**Context.** #80 added a `semver-checks` CI gate because the `furet-cli` crate is published with a lib target. #123 found zero external library consumers: agents and scripts consume the CLI binary and `furet.report/v1` JSON, not the Rust API (see PRs #93/#94 on report-struct stability pressure).
+**Decision.** Reverse the #80 gate: drop the `semver-checks` job from CI. The lib modules are annotated `#[doc(hidden)]` to mark them internal (kept `pub` for tests and the bin). The public contracts are the CLI surface and `furet.report/v1` JSON, documented in the README Agent Contract section and SPEC §9.
+**Consequences.** Less CI to guard and freedom to change internal APIs without semver ceremony; in exchange, no stability promise is made to library consumers, and any future external lib consumer would need a new ADR reintroducing an API contract.
