@@ -178,3 +178,28 @@ jobs:
             echo "PR not merged within timeout (mergeStateStatus: $(gh pr view "$BRANCH_NAME" --json mergeStateStatus --jq .mergeStateStatus))" >&2
             exit 1
           fi
+
+  notify-site:
+    name: Notify furet-site of Release
+    needs: [release]
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    permissions: {}
+    steps:
+      - name: Mint furet-site app token
+        id: site-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.ORG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_APP_PRIVATE_KEY }}
+          owner: clouatre-labs
+          repositories: furet-site
+          permission-contents: write
+
+      - name: Dispatch furet-release event
+        env:
+          GH_TOKEN: ${{ steps.site-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh api repos/clouatre-labs/furet-site/dispatches \
+            -f event_type=furet-release \
+            -f "client_payload[tag]=${TAG}"
