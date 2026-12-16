@@ -30,7 +30,7 @@ Direct lessons carried into this spec (from aptu's audit docs):
 | Verdict was decorative | Exit codes and gates are the product |
 | Model self-reported confidence was unreliable | Probabilities from the decision model, calibrated by the eval suite |
 | Multi-provider abstraction, fallback chains, model-tier routing were ~5-6k LOC of compensation | One endpoint, one key, one model. No fallback chain |
-| GitHub App (7.3k LOC TS) served 10 known repos | No server component. Furet is a binary and an optional Action wrapper |
+| GitHub App (7.3k LOC TS) served 10 known repos | No server component. Furet is a binary, installable prebuilt (GitHub Release, `cargo binstall`) |
 | Incremental review needed marker SHAs and compare-API archaeology | Locally, "since last review" is `git diff <rev>` |
 
 ## 3. Principles
@@ -260,7 +260,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 
 - **Pre-commit / pre-push:** `furet review --staged --fail-on issue`
 - **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed.
-- **GitHub Action (optional, later):** thin `action.yml` wrapping the installed binary.
+- **GitHub Action:** rejected (ADR-6): install the binary with a plain CI step — `cargo install furet-cli`, `cargo binstall furet-cli`, taiki-e/install-action, or a download from the GitHub Release.
 
 ## 12. Security, privacy, supply chain
 
@@ -285,7 +285,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
 | **Release engineering** | crates.io `0.1.0`–`0.3.1` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`), aptu repo archival | `furet-cli` `0.3.1` live on crates.io and Homebrew | **Done** |
-| **Deferred — remaining release engineering** | Docs page, SLSA provenance | post-0.4.1 | Explicitly deferred |
+| **Deferred — remaining release engineering** | Docs page | post-0.4.1 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads SHA256SUMS + `tar.gz` assets to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` | Explicitly deferred (docs page only) |
 | **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `--name-status -z` records and unified `@@` ranges via `furet_cli::diff` | findings triaged as bugs, not gates | Explicitly deferred |
 | **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched; no public API fields (a Report struct field breaks exhaustive construction, see PRs #93/#94) | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
@@ -335,8 +335,8 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 ### ADR-6 — Rejected alternatives (accepted)
 
 **Context.** Several aptu-era surfaces were candidates; each fails KISS or the audit evidence.
-**Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices.
-**Consequences.** No plugin registry, no provider abstraction, nothing hosted: a binary and an optional Action wrapper.
+**Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices; a GitHub Action wrapper (an `action.yml` would be one more surface to version and secure; consumers install the binary with a plain CI step — `cargo install`, `cargo binstall`, taiki-e/install-action, or a GitHub Release download).
+**Consequences.** No plugin registry, no provider abstraction, nothing hosted: a binary, shipped prebuilt (Release assets with SHA256SUMS and SLSA provenance) and installable via plain CI steps.
 
 ### ADR-7 — Library surface internal, semver-checks dropped (accepted)
 
