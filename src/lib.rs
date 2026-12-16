@@ -6,14 +6,23 @@
 //! Layer 0 runs deterministic rules over git diffs and file trees.
 //! Layer 1 (a single decision-model call) is intentionally out of scope for M0.
 
+#[doc(hidden)]
 pub mod decision;
+#[doc(hidden)]
 pub mod diff;
+#[doc(hidden)]
 pub mod findings;
+#[doc(hidden)]
 pub mod policy;
+#[doc(hidden)]
 pub mod report;
+#[doc(hidden)]
 pub mod rules;
+#[doc(hidden)]
 pub mod scan;
+#[doc(hidden)]
 pub mod suppress;
 
+#[doc(hidden)]
 /// Minimum tree size to trigger `hygiene/oversize-file` (lines).
 pub const OVERSIZE_FILE_LINES: usize = 400;
