@@ -66,20 +66,25 @@ fn every_fixture_dir_matches_expected_findings() {
             .find(|r| r.meta().id == rule_id)
             .unwrap_or_else(|| panic!("rule {rule_id} not registered"));
 
-        // Per-dir context: an environments.toml fixture supplies the
-        // inventory the rule checks against; otherwise the context is
-        // empty (the pure-check default path).
-        let ctx = match fs::read_to_string(dir.join("environments.toml")) {
+        // Per-dir context: a furet.toml fixture with an [environments]
+        // table supplies the inventory the rule checks against; otherwise
+        // the context is empty (the pure-check default path).
+        let ctx = match fs::read_to_string(dir.join("furet.toml")) {
             Ok(toml_src) => {
                 #[derive(serde::Deserialize)]
+                struct Config {
+                    #[serde(default)]
+                    environments: Inventory,
+                }
+                #[derive(serde::Deserialize, Default)]
                 struct Inventory {
                     #[serde(default)]
                     protected: Vec<String>,
                 }
-                let inventory: Inventory = toml::from_str(&toml_src)
-                    .unwrap_or_else(|e| panic!("{rule_id}: parse environments.toml: {e}"));
+                let config: Config = toml::from_str(&toml_src)
+                    .unwrap_or_else(|e| panic!("{rule_id}: parse furet.toml: {e}"));
                 RuleContext {
-                    protected_environments: inventory.protected,
+                    protected_environments: config.environments.protected,
                 }
             }
             Err(_) => RuleContext::default(),
@@ -106,7 +111,7 @@ fn every_fixture_dir_matches_expected_findings() {
             .filter(|p| {
                 p.is_file()
                     && p.file_name() != Some(std::ffi::OsStr::new("expected.json"))
-                    && p.file_name() != Some(std::ffi::OsStr::new("environments.toml"))
+                    && p.file_name() != Some(std::ffi::OsStr::new("furet.toml"))
             })
             .collect();
         entries.sort();

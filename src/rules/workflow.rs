@@ -228,7 +228,7 @@ impl Rule for CronWindow {
 }
 
 /// Flag workflow `environment:` usage of names absent from the protected
-/// environments inventory (`.furet/environments.toml`, audit blocker 4).
+/// environments inventory (`[environments]` in `furet.toml`, audit blocker 4).
 pub struct EnvMismatch;
 
 static ENV_INLINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -246,7 +246,7 @@ impl Rule for EnvMismatch {
             id: "wf/env-mismatch",
             severity: Severity::Issue,
             confidence: Confidence::Certain,
-            description: "Workflow uses an environment that is not declared in .furet/environments.toml",
+            description: "Workflow uses an environment that is not declared in the [environments] table of furet.toml",
             authority: "https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments",
         };
         &META
@@ -279,7 +279,7 @@ impl Rule for EnvMismatch {
         for (name, line) in used {
             if !ctx.protected_environments.iter().any(|p| p == &name) {
                 let msg = format!(
-                    "environment `{name}` is not declared in .furet/environments.toml; add it to the protected inventory or use a declared environment"
+                    "environment `{name}` is not declared in the [environments] table of furet.toml; add it to the protected inventory or use a declared environment"
                 );
                 findings.push(finding(self.meta(), path, line, msg));
             }
