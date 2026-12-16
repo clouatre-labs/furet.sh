@@ -169,20 +169,34 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          URL="https://github.com/clouatre-labs/furet.sh/archive/refs/tags/${TAG}.tar.gz"
-          curl -fsSL "$URL" -o "/tmp/furet-${TAG}.tar.gz"
-          SHA256="$(sha256sum "/tmp/furet-${TAG}.tar.gz" | cut -d' ' -f1)"
-          rm -f "/tmp/furet-${TAG}.tar.gz"
-
+          # The formula pins the prebuilt release archives (one per target,
+          # matching the build-binaries matrix), not the source archive.
+          # Pull the .sha256 sidecar uploaded beside each asset.
           FORMULA="homebrew-tap/Formula/furet.rb"
-          sed -i \
-            -e "s|url \"https://github\.com/clouatre-labs/furet\.sh/archive/refs/tags/v[^\"]*\.tar\.gz\"|url \"${URL}\"|" \
-            -e "s|sha256 \"[a-f0-9]\{64\}\"|sha256 \"${SHA256}\"|" \
-            "$FORMULA"
-          git -C homebrew-tap diff --exit-code Formula/furet.rb >/dev/null && {
+          VER="${TAG#v}"
+          sed -i -e "s|version \"[^\"]*\"|version \"${VER}\"|" "$FORMULA"
+          for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+            ASSET="furet-${VER}-${target}.tar.gz"
+            SHA256="$(gh api "repos/clouatre-labs/furet.sh/releases/tags/${TAG}" \
+              --jq ".assets[] | select(.name == \"${ASSET}.sha256\") | .browser_download_url" | xargs curl -fsSL)"
+            NEW_URL="https://github.com/clouatre-labs/furet.sh/releases/download/${TAG}/${ASSET}"
+            # Replace the url line naming this target and the sha256 line
+            # immediately after it (positional, not first-match-global).
+            awk -v t="${target}" -v u="${NEW_URL}" -v s="${SHA256}" '
+              $0 ~ "-" t "\\.tar\\.gz" && /url / {
+                sub(/https:[^"]*/, u); print; wantsha = 1; next
+              }
+              wantsha && /sha256 "/ {
+                sub(/sha256 "[a-f0-9]{64}"/, "sha256 \"" s "\"")
+                wantsha = 0
+              }
+              { print }
+            ' "$FORMULA" > "$FORMULA.tmp" && mv "$FORMULA.tmp" "$FORMULA"
+          done
+          grep -q "download/${TAG}/furet-${VER}-aarch64-apple-darwin.tar.gz" "$FORMULA" || {
             echo "ERROR: Formula/furet.rb was not updated" >&2
             exit 1
-          } || true
+          }
 
       - name: Commit formula update via GraphQL
         env:
