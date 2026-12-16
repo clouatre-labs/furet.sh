@@ -81,10 +81,11 @@ Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` 
 ## Configuration
 
 - **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The text header states which layer ran (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`); the token is never logged.
-- **`furet.toml`** (optional): policy table with 2-level precedence (`--policy` > repo `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)).
-- **`.furet/environments.toml`** (optional): protected environment inventory for `wf/env-mismatch` (missing or empty file is a no-op):
+- **`furet.toml`** (optional): policy table plus `[environments]` protected-environment inventory, with 2-level precedence (`--policy` > repo `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)).
+- **`[environments]` in `furet.toml`** (optional): protected environment inventory for `wf/env-mismatch` (missing or empty table is a no-op):
 
   ```toml
+  [environments]
   protected = ["production"]
   ```
 

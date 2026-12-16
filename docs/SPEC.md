@@ -91,7 +91,7 @@ src/
 ├── diff.rs          # git plumbing: unified diff parsing
 ├── findings.rs      # Finding type, severity, confidence
 ├── rules/           # Layer 0: one module per rule family
-│   ├── mod.rs       # registry and RuleContext (.furet/environments.toml)
+│   ├── mod.rs       # registry and RuleContext ([environments] in furet.toml)
 │   ├── hygiene.rs   # size, generated files
 │   ├── secrets.rs   # secret and token patterns
 │   ├── workflow.rs  # permissions, env, cron
@@ -115,7 +115,7 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 
 | Family | Rule examples | Notes |
 |---|---|---|
-| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `.furet/environments.toml`) | Encodes aptu blockers |
+| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `[environments]` in `furet.toml`) | Encodes aptu blockers |
 | **Fail-open parsing** | `parse/fail-open-cast` (TS `as` / Rust `as` casts permissive-first), `parse/unknown-to-permissive` (match arms mapping unknown input to the live/enabled branch) | Regex-based at PoC; tree-sitter later |
 | **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` | Narrow, high-precision rules only |
 | **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |
@@ -232,14 +232,18 @@ With `--output json` on `review` or `scan`, stdout is a single self-contained JS
 
 Zero configuration for the default experience. Optional files:
 
-- **`furet.toml`** (policy table): 2-level precedence (`--policy <PATH>` > repo-root `furet.toml` > built-in defaults; no merge semantics).
-- **`.furet/environments.toml`** (protected environment inventory for `wf/env-mismatch`):
+- **`furet.toml`** (policy table and `[environments]` protected-environment inventory): 2-level precedence (`--policy <PATH>` > repo-root `furet.toml` > built-in defaults; no merge semantics).
+- **`[environments]` in `furet.toml`** (protected environment inventory for `wf/env-mismatch`):
 
   ```toml
+  [environments]
   protected = ["production", "staging"]
   ```
 
-  Missing, empty, or unparsable `.furet/environments.toml` is a no-op (never an error).
+  Missing, empty, or unparsable `[environments]` is a no-op (never an error).
+  This table replaces the former standalone `.furet/environments.toml` file
+  (breaking change in 0.5.0; migrate by moving `protected = [...]` under
+  `[environments]` in `furet.toml`).
 - **`furet-suppress.toml`** (accepted findings for `review`): list of fingerprints with optional reasons:
 
   ```toml

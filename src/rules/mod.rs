@@ -28,25 +28,30 @@ pub struct RuleMeta {
 /// Per-run context threaded to rules that need repo-level configuration.
 #[derive(Debug, Clone, Default)]
 pub struct RuleContext {
-    /// Protected environment names from `.furet/environments.toml`.
+    /// Protected environment names from `[environments]` in `furet.toml`.
     pub protected_environments: Vec<String>,
 }
 
 /// Load a rule context from a repo root. A missing or unparsable
-/// `.furet/environments.toml` is a no-op (empty context), never an error.
+/// `furet.toml` is a no-op (empty context), never an error.
 pub fn load_context(root: &Path) -> RuleContext {
-    let path = root.join(".furet/environments.toml");
+    let path = root.join("furet.toml");
     let Ok(content) = fs::read_to_string(path) else {
         return RuleContext::default();
     };
+    #[derive(Deserialize, Default)]
+    struct Config {
+        #[serde(default)]
+        environments: Inventory,
+    }
     #[derive(Deserialize, Default)]
     struct Inventory {
         #[serde(default)]
         protected: Vec<String>,
     }
-    let inventory: Inventory = toml::from_str(&content).unwrap_or(Inventory::default());
+    let config: Config = toml::from_str(&content).unwrap_or(Config::default());
     RuleContext {
-        protected_environments: inventory.protected,
+        protected_environments: config.environments.protected,
     }
 }
 

@@ -24,8 +24,8 @@ Layer 0 rule fixtures. Two trees live here:
   - `findings` — array of fixture file names where the rule must fire,
     repeated per finding. A file present on disk but absent from `findings`
     must produce no finding.
-  A `environments.toml` file (e.g. `wf/env-mismatch/`) additionally supplies
-  the `RuleContext` inventory for the directory.
+  A `furet.toml` file with an `[environments]` table (e.g. `wf/env-mismatch/`)
+  additionally supplies the `RuleContext` inventory for the directory.
 
 ## How the harness runs
 

@@ -149,7 +149,7 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
         .ok_or_else(|| anyhow::anyhow!("policy file must be a TOML table"))?;
 
     for key in root.keys() {
-        if !matches!(key.as_str(), "policy" | "gate" | "risk") {
+        if !matches!(key.as_str(), "policy" | "gate" | "risk" | "environments") {
             warnings.push(format!(
                 "unknown top-level key {key:?} in policy file; ignored"
             ));
