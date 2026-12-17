@@ -176,7 +176,14 @@ impl Report {
             );
         }
         let mut run = serde_json::json!({
-            "tool": { "driver": { "name": "furet", "rules": rules } },
+            "tool": {
+                "driver": {
+                    "name": "furet",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "informationUri": "https://github.com/clouatre-labs/furet.sh",
+                    "rules": rules,
+                }
+            },
             "results": results,
         });
         if !run_properties.is_empty() {
@@ -227,5 +234,19 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+    }
+
+    #[test]
+    fn sarif_driver_carries_version_and_information_uri() {
+        let report = Report::new(Vec::new());
+        let sarif: serde_json::Value =
+            serde_json::from_str(&report.render_sarif().unwrap()).unwrap();
+        let driver = &sarif["runs"][0]["tool"]["driver"];
+        assert_eq!(driver["name"], "furet");
+        assert_eq!(driver["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            driver["informationUri"],
+            "https://github.com/clouatre-labs/furet.sh"
+        );
     }
 }
