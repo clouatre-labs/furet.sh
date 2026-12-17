@@ -258,7 +258,8 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 
 ## 11. Integration
 
-- **Pre-commit / pre-push:** `furet review --staged --fail-on issue`
+- **Pre-commit:** `furet review --staged --fail-on issue`
+- **Pre-push:** the org `ci-local.sh` hook (clouatre-labs/dotfiles githooks/pre-push) runs `furet scan --fail-on issue .` when the caller stub sets `furet: true`, the same command as the golden CI job.
 - **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed.
 - **GitHub Action:** rejected (ADR-6): install the binary with a plain CI step — a checksum-pinned `curl` download from the GitHub Release, Homebrew (`clouatre-labs/tap/furet`), or `cargo install furet-cli` (compiles from source). `cargo binstall` works since 0.4.4 via the pinned `[package.metadata.binstall]` `pkg-url`, but does not verify our `.sha256` sidecars, so it is fine for interactive convenience only; `taiki-e/install-action` falls back to binstall without its own checksum check and is not recommended for CI gates.
 
