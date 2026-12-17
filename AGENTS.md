@@ -40,7 +40,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 ## Releases
 
 - Crate `furet-cli` is published on crates.io and distributed as prebuilt binaries via GitHub Releases and Homebrew (`clouatre-labs/homebrew-tap`); the release version lives in `Cargo.toml` (single source of truth) and SLSA provenance is shipped via `actions/attest-build-provenance` in `release.yml`.
-- Release versions live in `Cargo.toml`; bump and merge before the GitHub release; release tags are immutable. Version bumps must also update the `docs/SPEC.md` header (Version/Status/crates.io line) and, when the release changes rule behavior, `furet-version` + `furet-sha256` defaults in `clouatre-labs/.github` (`security-lint.yml`, `security-lint-sarif.yml`) — the `doc-versions` CI job enforces the SPEC part.
+- Release versions live in `Cargo.toml`; bump and merge before the GitHub release; release tags are immutable. Version bumps must also update the `docs/SPEC.md` header (Version/Status/crates.io line) and, when the release changes rule behavior, `furet-version` + `furet-sha256` defaults in `clouatre-labs/.github` (`security-lint.yml`, `security-lint-sarif.yml`) — the `doc-versions` CI job enforces the SPEC part. A release also updates the furet entry in `clouatre-labs/.github` `tools.lock`.
 
 ## Do not
 
