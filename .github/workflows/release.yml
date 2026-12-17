@@ -30,13 +30,16 @@ jobs:
           # Runner policy: public-repo linux jobs on ubuntu-26.04-arm
           # (REPO-STANDARDS); aarch64-apple-darwin needs a hosted macOS arm64
           # runner — macos-14 is retired (unsupported-config annotation on
-          # run 49926262084), so use macos-15 (arm64 by default).
+          # run 49926262084). macos-15 is the next retirement candidate
+          # (GitHub keeps two current macOS images), so use macos-26 (arm64
+          # by default, GA since 2026-02-26; aptu-app precedent). The Rust
+          # target (macOS 11.0) does not depend on the build image.
           - target: x86_64-unknown-linux-gnu
             runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
           - target: aarch64-unknown-linux-gnu
             runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
           - target: aarch64-apple-darwin
-            runs-on: macos-15
+            runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
