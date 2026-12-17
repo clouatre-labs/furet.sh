@@ -62,6 +62,7 @@ jobs:
       contents: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      docs-meta: ${{ steps.filter.outputs.docs-meta }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
@@ -77,11 +78,45 @@ jobs:
         run: |
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "docs-meta=true" >> "$GITHUB_OUTPUT"
           elif grep -qE '^(Cargo\.(toml|lock)|src/|tests/|fixtures/|\.github/workflows/ci\.yml)' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
             echo "rust=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
+          # Doc-version guard inputs: anything that can carry a release
+          # version or change the guard itself.
+          if [[ "$EVENT_NAME" != "pull_request" ]] \
+            || grep -qE '^(Cargo\.toml|AGENTS\.md|docs/SPEC\.md|\.github/workflows/ci\.yml)' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "docs-meta=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  doc-versions:
+    name: Doc versions match Cargo.toml
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.docs-meta == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check hardcoded doc versions
+        # AGENTS.md must carry no version at all (Cargo.toml is the single
+        # source of truth); SPEC.md's header must match it on every bump.
+        run: |
+          set -euo pipefail
+          V="$(grep -m1 '^version' Cargo.toml | sed 's/version = "\(.*\)"/\1/')"
+          if grep -nE 'crates\.io[^0-9]*[0-9]+\.[0-9]+\.[0-9]+' AGENTS.md; then
+            echo "::error::AGENTS.md hardcodes a crate version; reference Cargo.toml instead" >&2
+            exit 1
+          fi
+          for pattern in "**Version:** $V" "**Status:** Active (v$V)" "published on crates.io at \`$V\`"; do
+            grep -qF "$pattern" docs/SPEC.md || {
+              echo "::error::docs/SPEC.md is missing '$pattern'; update it on version bumps" >&2
+              exit 1
+            }
+          done
+          echo "Doc versions match Cargo.toml ($V)"
 
   rust:
     name: Rust (fmt, clippy, test)
@@ -122,7 +157,7 @@ jobs:
     name: CI Result
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
     timeout-minutes: 2
-    needs: [changes, lint-commits, security-lint, furet-scan, rust]
+    needs: [changes, lint-commits, security-lint, furet-scan, rust, doc-versions]
     if: always()
     permissions: {}
     steps:
