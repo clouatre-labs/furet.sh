@@ -22,6 +22,10 @@ path = "src/main.rs"
 
 [package.metadata.binstall]
 pkg-fmt = "tgz"
+# Pinned asset template: binstall's binary-name fallback (furet, not
+# furet-cli) only exists in recent versions; older ones would silently
+# compile from source without this line.
+pkg-url = "{ repo }/releases/download/v{ version }/furet-{ version }-{ target }{ archive-suffix }"
 bin-dir = "furet-{ target }/furet"
 
 [profile.ci]
