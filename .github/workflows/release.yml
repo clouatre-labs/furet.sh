@@ -170,6 +170,7 @@ jobs:
       - name: Update formula URL and SHA256
         env:
           TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }} # gh api below reads the public release assets
         run: |
           set -euo pipefail
           # The formula pins the prebuilt release archives (one per target,
@@ -180,8 +181,9 @@ jobs:
           VER="${TAG#v}"
           for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
             ASSET="furet-${VER}-${target}.tar.gz"
+            # Sidecar content is "<hash>  <filename>"; keep the hash only.
             SHA256="$(gh api "repos/clouatre-labs/furet.sh/releases/tags/${TAG}" \
-              --jq ".assets[] | select(.name == \"${ASSET}.sha256\") | .browser_download_url" | xargs curl -fsSL)"
+              --jq ".assets[] | select(.name == \"${ASSET}.sha256\") | .browser_download_url" | xargs curl -fsSL | awk '{print $1}')"
             NEW_URL="https://github.com/clouatre-labs/furet.sh/releases/download/${TAG}/${ASSET}"
             # Replace the url line naming this target and the sha256 line
             # immediately after it (positional, not first-match-global).
