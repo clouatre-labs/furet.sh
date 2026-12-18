@@ -93,6 +93,41 @@ Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` 
 
 This repository's CI runs a `Furet Scan` job: it builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself.
 
+## Use as a GitHub Action
+
+The root [`action.yml`](action.yml) composite action installs a furet release tarball, runs `furet review` against a base ref, and writes SARIF you can upload with `github/codeql-action/upload-sarif`. The `version` input is required (no latest-release lookup) to keep the action network-light and deterministic; pin it to a released version, e.g. `0.4.4`.
+
+Minimal PR workflow (keyless by default via `no-model: true`; set `no-model: false` plus the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets to enable the decision layer):
+
+```yaml
+name: furet review
+on:
+  pull_request:
+permissions:
+  security-events: write
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: clouatre-labs/furet.sh@v1
+        with:
+          base: ${{ github.base_ref }}
+          version: 0.4.4
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        if: always()
+        with:
+          sarif_file: furet.sarif
+```
+
+Exit codes propagate: `furet review` exits `1` when findings meet the `fail-on` threshold, which fails the step by default; set `continue-on-error: true` on the action step for advisory mode.
+
 ## Rules
 
 Eleven rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
