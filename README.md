@@ -11,6 +11,12 @@
 
 Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/workers-ai/models/clef/) via Workers AI — the same judge that backs [decisions-judge-mcp](https://github.com/clouatre-labs/decisions-judge-mcp). The full design lives in [docs/SPEC.md](docs/SPEC.md).
 
+## Demo
+
+![furet demo](docs/demo.gif)
+
+Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline; Layer 1 adds one optional decision-model call on top. See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
+
 ## Install
 
 From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust toolchain):
