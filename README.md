@@ -15,7 +15,7 @@ Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/
 
 ![furet demo](docs/demo.gif)
 
-Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline; Layer 1 adds one optional decision-model call on top. See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
+Scene 1: Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline. Scene 2: the same review with Layer 1 on — one decision-model call that returns a gate verdict (`NEEDS_HUMAN` here). See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
 
 ## Install
 
