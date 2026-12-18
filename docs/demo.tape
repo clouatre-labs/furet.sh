@@ -14,4 +14,4 @@ Show
 Type "bash scripts/demo.sh"
 Sleep 1s
 Enter
-Sleep 12s
+Sleep 3s
