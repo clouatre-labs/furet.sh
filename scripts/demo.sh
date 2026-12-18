@@ -10,7 +10,13 @@ bin="$root/target/release/furet"
 repo="$(mktemp -d)"
 trap 'rm -rf "$repo"' EXIT
 
+# Isolate the fixture repo from host git config (global hooks like
+# betterleaks would otherwise render their output into the recording).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
 git -C "$repo" init -q -b main
+git -C "$repo" config user.email demo@example.com
+git -C "$repo" config user.name Demo
 cat >"$repo/README.md" <<'EOF'
 # demo
 Base commit.
