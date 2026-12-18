@@ -17,7 +17,7 @@ Include REUSE SPDX headers (`SPDX-License-Identifier` and `SPDX-FileCopyrightTex
 
 ## Demo GIF
 
-The README demo is generated from `docs/demo.tape` with [vhs](https://github.com/charmbracelet/vhs), which drives `scripts/demo.sh`; run `cargo build --release` first, then `vhs docs/demo.tape` from the repository root, and commit the regenerated `docs/demo.gif`. Note: vhs v0.12.0 is affected by [charmbracelet/vhs#787](https://github.com/charmbracelet/vhs/issues/787) (exits without writing output), so use vhs 2.x or a build from the fix PR. Rendering is offline by default; the tape unsets the Cloudflare/Clef token variables so Layer 1 never runs.
+The README demo is generated from `docs/demo.tape` with [vhs](https://github.com/charmbracelet/vhs), which drives `scripts/demo.sh`; run `cargo build --release` first, then `vhs docs/demo.tape` from the repository root, and commit the regenerated `docs/demo.gif`. Note: vhs v0.12.0 is affected by [charmbracelet/vhs#787](https://github.com/charmbracelet/vhs/issues/787) (exits without writing output), so use vhs 2.x or a build from the fix PR. Rendering is offline by default: `scripts/demo.sh` runs furet with `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID`, so Layer 1 never runs even on a machine that has credentials.
 
 ## Branches & Pull Requests
 
