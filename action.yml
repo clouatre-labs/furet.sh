@@ -1,0 +1,71 @@
+name: 'furet review'
+description: 'Run furet review on a PR diff and emit SARIF for upload-sarif'
+author: 'clouatre-labs'
+
+inputs:
+  base:
+    description: 'Base ref to diff against (e.g. main)'
+    required: true
+  fail-on:
+    description: 'Severity threshold that fails the step (low, medium, high, critical)'
+    required: false
+  no-model:
+    description: 'Skip the decision-model call and run deterministic rules only'
+    required: false
+    default: 'true'
+  sarif-file:
+    description: 'Path where the SARIF output is written'
+    required: false
+    default: 'furet.sarif'
+  version:
+    description: 'furet release version to install, without the leading v (e.g. 0.4.4). Required so the action stays network-light and deterministic.'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve target triple
+      id: target
+      shell: bash
+      run: |
+        case "${{ runner.os }}/${{ runner.arch }}" in
+          Linux/X64)   echo "target=x86_64-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          Linux/ARM64) echo "target=aarch64-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          macOS/ARM64) echo "target=aarch64-apple-darwin" >> "$GITHUB_OUTPUT" ;;
+          *)
+            echo "::error::Unsupported platform: ${{ runner.os }}/${{ runner.arch }}. Supported: Linux/X64, Linux/ARM64, macOS/ARM64."
+            exit 1
+            ;;
+        esac
+
+    - name: Install furet
+      shell: bash
+      env:
+        FURET_VERSION: ${{ inputs.version }}
+        FURET_TARGET: ${{ steps.target.outputs.target }}
+      # GITHUB_PATH is the only PATH mechanism in composite actions; the
+      # written value is the runner's own workspace, never untrusted input.
+      run: | # zizmor: ignore[github-env]
+        set -euo pipefail
+        tarball="https://github.com/clouatre-labs/furet.sh/releases/download/v${FURET_VERSION}/furet-${FURET_VERSION}-${FURET_TARGET}.tar.gz"
+        curl -fL --retry 3 "$tarball" | tar -xzf -
+        chmod +x furet
+        printf '%s\n' "$PWD" >> "$GITHUB_PATH"
+
+    - name: Run furet review
+      shell: bash
+      env:
+        FURET_BASE: ${{ inputs.base }}
+        FURET_SARIF_FILE: ${{ inputs.sarif-file }}
+        FURET_FAIL_ON: ${{ inputs.fail-on }}
+        FURET_NO_MODEL: ${{ inputs.no-model }}
+      run: |
+        set -euo pipefail
+        args=(review --base "$FURET_BASE" --output sarif)
+        if [ -n "$FURET_FAIL_ON" ]; then
+          args+=(--fail-on "$FURET_FAIL_ON")
+        fi
+        if [ "$FURET_NO_MODEL" = 'true' ]; then
+          args+=(--no-model)
+        fi
+        furet "${args[@]}" > "$FURET_SARIF_FILE"
