@@ -49,8 +49,17 @@ git -C "$repo" add .
 git -C "$repo" commit -qm "feat(demo): add release workflow and config loader"
 
 cd "$repo"
-if [ -x "$bin" ]; then
-    env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID "$bin" review --base main || true
+# DEMO_LIVE=1 renders the live Layer 1 decision call (requires
+# CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID); default stays keyless.
+if [ "${DEMO_LIVE:-0}" = "1" ]; then
+    run_furet=("$bin" review --base main)
+    run_furet_src=(cargo run -q --release --manifest-path "$root/Cargo.toml" -- review --base main)
 else
-    env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID cargo run -q --release --manifest-path "$root/Cargo.toml" -- review --base main || true
+    run_furet=(env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID "$bin" review --base main)
+    run_furet_src=(env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID cargo run -q --release --manifest-path "$root/Cargo.toml" -- review --base main)
+fi
+if [ -x "$bin" ]; then
+    "${run_furet[@]}" || true
+else
+    "${run_furet_src[@]}" || true
 fi
