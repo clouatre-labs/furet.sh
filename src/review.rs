@@ -246,7 +246,7 @@ fn review(
         }
     };
     if flags.output == OutputFormat::Text {
-        print_stdout(&layer.header());
+        print_stdout(&format!("{}\n", layer.header()));
     }
     if let DecisionLayer::Failed(warning) = &layer {
         // A failed decision call is not a genuine skip: surface the
