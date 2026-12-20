@@ -99,40 +99,46 @@ Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` 
 
 This repository's CI runs a `Furet Scan` job: it builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself.
 
-## Use as a GitHub Action
+## Run in CI
 
-The root [`action.yml`](action.yml) composite action installs a furet release tarball, runs `furet review` against a base ref, and writes SARIF you can upload with `github/codeql-action/upload-sarif`. The `version` input is required (no latest-release lookup) to keep the action network-light and deterministic; pin it to a released version, e.g. `0.4.6`.
-
-Minimal PR workflow (keyless by default via `no-model: true`; set `no-model: false` plus the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets to enable the decision layer):
+Download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning. Pin `VERSION` to a release; set the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
 
 ```yaml
 name: furet review
 on:
   pull_request:
-permissions:
-  security-events: write
-  contents: read
+permissions: {}
 jobs:
   review:
     runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: clouatre-labs/furet.sh@v0.4.6
-        with:
-          base: origin/${{ github.base_ref }}
-          version: 0.4.6
+      - name: furet review
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+          VERSION: 0.4.6
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
+          url="https://github.com/clouatre-labs/furet.sh/releases/download/v${VERSION}/${asset}"
+          (cd "$RUNNER_TEMP" && curl -fsSLO "$url" && curl -fsSLO "$url.sha256" \
+            && sha256sum -c "$asset.sha256" && tar -xzf "$asset")
+          "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review --base "$BASE" \
+            --no-suppress --fail-on warning --output sarif > furet.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with:
           sarif_file: furet.sarif
 ```
 
-Exit codes propagate: `furet review` exits `1` when findings meet the `fail-on` threshold, which fails the step by default; set `continue-on-error: true` on the action step for advisory mode.
+`furet review` exits `1` when findings meet the `--fail-on` threshold, which fails the step; set `continue-on-error: true` on it for advisory mode.
+
+On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy. Pass `--no-suppress` and an explicit `--fail-on` in CI, and protect both files with CODEOWNERS.
 
 ## Rules
 
