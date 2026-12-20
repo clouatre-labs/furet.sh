@@ -66,6 +66,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       docs-meta: ${{ steps.filter.outputs.docs-meta }}
+      action: ${{ steps.filter.outputs.action }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
@@ -92,6 +93,30 @@ jobs:
             || grep -qE '^(Cargo\.toml|AGENTS\.md|docs/SPEC\.md|\.github/workflows/ci\.yml)' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
             echo "docs-meta=true" >> "$GITHUB_OUTPUT"
           fi
+          if [[ "$EVENT_NAME" != "pull_request" ]] \
+            || grep -qE '^(action\.yml|\.github/workflows/ci\.yml)' < <(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "action=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  action-smoke:
+    name: Action smoke test
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.action == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Run the local action
+        uses: ./
+        with:
+          base: HEAD~1
+          version: 0.4.5
 
   doc-versions:
     name: Doc versions match Cargo.toml
@@ -159,7 +184,7 @@ jobs:
     name: CI Result
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
     timeout-minutes: 2
-    needs: [changes, lint-commits, security-lint, furet-scan, rust, doc-versions]
+    needs: [changes, lint-commits, security-lint, furet-scan, rust, doc-versions, action-smoke]
     if: always()
     permissions: {}
     steps:
