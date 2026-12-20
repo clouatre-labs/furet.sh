@@ -134,6 +134,18 @@ impl Report {
         layer1_status: Option<&str>,
         rejected_drops: usize,
     ) -> anyhow::Result<String> {
+        self.render_sarif_with_outcome(layer1_status, rejected_drops, 0)
+    }
+
+    /// SARIF 2.1.0 with the Layer 1 outcome plus the acceptance-tracking
+    /// count (issue #168): `suppressed` joins the run properties when > 0,
+    /// mirroring the JSON report's top-level `suppressed` field.
+    pub fn render_sarif_with_outcome(
+        &self,
+        layer1_status: Option<&str>,
+        rejected_drops: usize,
+        suppressed: usize,
+    ) -> anyhow::Result<String> {
         use crate::rules::registry;
 
         let rules: Vec<serde_json::Value> = registry()
@@ -174,6 +186,9 @@ impl Report {
                 "rejectedDrops".to_string(),
                 serde_json::json!(rejected_drops),
             );
+        }
+        if suppressed > 0 {
+            run_properties.insert("suppressed".to_string(), serde_json::json!(suppressed));
         }
         let mut run = serde_json::json!({
             "tool": {
@@ -234,6 +249,38 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+    }
+
+    #[test]
+    fn sarif_run_properties_carry_suppressed_count() {
+        // Arrange
+        let report = Report::new(Vec::new());
+        // Act
+        let sarif: serde_json::Value = serde_json::from_str(
+            &report
+                .render_sarif_with_outcome(Some("skipped"), 0, 2)
+                .unwrap(),
+        )
+        .unwrap();
+        // Assert: count sits beside the Layer 1 outcome.
+        let props = &sarif["runs"][0]["properties"];
+        assert_eq!(props["suppressed"], 2);
+        assert_eq!(props["layer1Status"], "skipped");
+    }
+
+    #[test]
+    fn sarif_omits_suppressed_when_zero() {
+        // Arrange
+        let report = Report::new(Vec::new());
+        // Act
+        let sarif: serde_json::Value = serde_json::from_str(
+            &report
+                .render_sarif_with_outcome(Some("skipped"), 0, 0)
+                .unwrap(),
+        )
+        .unwrap();
+        // Assert: absent, like the JSON report's `suppressed` field.
+        assert!(sarif["runs"][0]["properties"].get("suppressed").is_none());
     }
 
     #[test]
