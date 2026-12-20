@@ -20,7 +20,7 @@ mod review;
     name = "furet",
     version,
     about = "Local-first deterministic code review CLI",
-    after_help = "Exit codes: 0 = clean, 1 = findings at/above fail-on, 2 = usage or environment error"
+    after_help = "Exit codes: 0 = clean, 1 = findings at/above fail-on or a request_changes/needs_human verdict, 2 = usage or environment error"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -35,11 +35,11 @@ enum Command {
     Scan {
         /// Directory to scan; defaults to the current directory.
         path: Option<PathBuf>,
-        /// Lowest severity that fails the run.
+        /// Lowest severity that fails the run (overrides policy.fail_on).
         #[arg(long, value_enum)]
         fail_on: Option<Severity>,
-        /// Exclude paths whose component or suffix matches (repeatable).
-        #[arg(long = "exclude")]
+        /// Skip files with a path component equal to PATTERN or a name ending in it (repeatable).
+        #[arg(long = "exclude", value_name = "PATTERN")]
         excludes: Vec<String>,
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
@@ -59,9 +59,9 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum PolicyCommand {
-    /// Print the effective policy configuration.
+    /// Validate the policy file and print the effective configuration as JSON.
     Validate {
-        /// Path to a policy file; errors politely if missing.
+        /// Path to a policy file (default: repo-root furet.toml, else built-in defaults).
         #[arg(long)]
         policy: Option<PathBuf>,
     },

@@ -35,7 +35,7 @@ pub(crate) struct ReviewArgs {
     /// Force Layer 0 only (skip the decision-model call).
     #[arg(long, default_value_t = false)]
     pub(crate) no_model: bool,
-    /// Path to a policy file (furet.toml).
+    /// Path to a policy file (default: repo-root furet.toml, else built-in defaults).
     #[arg(long)]
     pub(crate) policy: Option<PathBuf>,
     /// Merge the run's findings into furet-suppress.toml (acceptance tracking).
@@ -94,9 +94,10 @@ pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
         let unscoped = f.hunks.is_empty();
         let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
-            // Whole-file rules (hygiene) are exempt from the added-lines
-            // filter (issue #105): their findings anchor at line 1 and
-            // fire whenever the file is part of the diff.
+            // Whole-file rules (hygiene/*, wf/missing-permission,
+            // wf/pull-request-target) are exempt from the added-lines
+            // filter (issue #105): they fire whenever the file is part of
+            // the diff.
             let whole_file = r.whole_file();
             findings.extend(
                 r.check(&f.path, &content, &policy)

@@ -2,7 +2,7 @@
 
 ## Project overview
 
-furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + thin `main.rs` bin): Layer 0 runs keyless deterministic rules (families `hygiene/`, `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys. Layout: `src/rules/` holds the rule registry and fixture-gated implementations, `src/diff.rs` the git diff targeting, `src/decision.rs` the Clef client, `src/policy.rs` the policy table and gate, `src/report.rs` the renderers, `src/scan.rs` the tree scanner. The design spec is `docs/SPEC.md` (§14 tracks deferred work; the spec header's "Naming (resolved)" line records naming decisions).
+furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + a `main.rs`/`review.rs` bin): Layer 0 runs keyless deterministic rules (families `hygiene/`, `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys. Layout: `src/rules/` holds the rule registry and fixture-gated implementations, `src/diff.rs` the git diff targeting, `src/decision.rs` the Clef client, `src/policy.rs` the policy table and gate, `src/report.rs` the renderers, `src/scan.rs` the tree scanner, `src/suppress.rs` the `furet-suppress.toml` acceptance tracking, `src/review.rs` the `review` subcommand. The design spec is `docs/SPEC.md` (§14 tracks deferred work; the spec header's "Naming (resolved)" line records naming decisions).
 
 ## Stack & Commands
 
@@ -11,7 +11,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 ```sh
 # build:  cargo build --release
 # test:   cargo test
-# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories licenses && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint
+# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --all-targets --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories licenses && bunx markdownlint-cli2 '**/*.md' && uvx --from 'reuse[charset-normalizer]' reuse lint
 # format: cargo fmt
 # run:    cargo run -- review --base main   (or scan / rules list / policy validate)
 ```

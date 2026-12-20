@@ -168,7 +168,7 @@ fn review_sarif_reports_suppressed_count_in_run_properties() {
     // Arrange: record the workflow finding.
     let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
     assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
-    // Act: re-run with SARIF output (the GitHub Action's format).
+    // Act: re-run with SARIF output (the Code Scanning upload format).
     let out = review(&dir, &["--output", "sarif"]);
     // Assert: no results, but the run properties carry the count.
     assert_eq!(out.status.code(), Some(0));

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
 //! Policy table: built-in defaults or a versioned `furet.toml`
-//! (SPEC §8.3, §10, §16.4), plus the verdict gate (SPEC §8).
+//! (SPEC §8.3, §10), plus the verdict gate (SPEC §8).
 
 use crate::decision::{DecisionAnswers, RiskArea};
 use crate::findings::{Finding, Severity};
@@ -129,7 +129,7 @@ fn warn_unknown(warnings: &mut Vec<String>, unknown: Unknown, table: &str) {
     }
 }
 
-/// Load the effective policy with precedence (SPEC §16.4): explicit
+/// Load the effective policy with precedence (SPEC §10): explicit
 /// `--policy` path, then repo-root `furet.toml` (`repo_root` is the
 /// resolved `git rev-parse --show-toplevel`, issue #99), then built-in
 /// defaults. First found wins; no merge semantics.
