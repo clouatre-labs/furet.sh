@@ -207,12 +207,31 @@ fn review(
         suppress::load(&repo_root)?
     };
     if flags.record {
+        let refused = findings
+            .iter()
+            .filter(|f| !suppress::is_suppressible(f))
+            .count();
+        if refused > 0 {
+            eprintln!(
+                "refusing to record {refused} {} finding(s) in furet-suppress.toml: secrets cannot be suppressed; remove the secret and rotate it",
+                suppress::SECRET_RULE
+            );
+        }
         suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
     }
     // Stale entries are reported by a whole-tree `furet scan` (issue #156):
     // review findings are diff-scoped, so staleness cannot be judged here.
     let (mut findings, suppressed) = match &suppressions {
-        Some(list) => suppress::apply(findings, list),
+        Some(list) => {
+            let ignored = suppress::ignored_count(&findings, list);
+            if ignored > 0 {
+                eprintln!(
+                    "ignored {ignored} suppression(s) in furet-suppress.toml for {}: secrets cannot be suppressed; remove the secret and rotate it",
+                    suppress::SECRET_RULE
+                );
+            }
+            suppress::apply(findings, list)
+        }
         None => (findings, 0),
     };
     if suppressed > 0 {
@@ -281,7 +300,11 @@ fn review(
         OutputFormat::Sarif => {
             print_stdout(&format!(
                 "{}\n",
-                report.render_sarif_with_layer(Some(layer.status()), rejected_drops)?
+                report.render_sarif_with_outcome(
+                    Some(layer.status()),
+                    rejected_drops,
+                    suppressed
+                )?
             ));
         }
     }

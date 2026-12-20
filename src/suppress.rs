@@ -10,6 +10,10 @@
 //! with an optional human reason; `review --record` merges the current
 //! run's findings into it, sorted and deduplicated; entries that no
 //! longer match any finding are reported as stale.
+//!
+//! `sec/hardcoded-secret` findings are never suppressible (issue #168):
+//! their redacted message keeps only the first 4 chars and the length, so
+//! a fingerprint cannot tell two same-shape keys apart. Remove and rotate.
 
 use crate::findings::Finding;
 use serde::{Deserialize, Serialize};
@@ -68,6 +72,14 @@ pub fn fingerprint_finding(f: &Finding) -> String {
     fingerprint(&f.rule_id, &f.file, f.line, &f.message)
 }
 
+/// The rule whose findings are never recorded or suppressed (issue #168).
+pub const SECRET_RULE: &str = "sec/hardcoded-secret";
+
+/// Whether a finding may be recorded into or suppressed by the file.
+pub fn is_suppressible(f: &Finding) -> bool {
+    f.rule_id != SECRET_RULE
+}
+
 /// Load `furet-suppress.toml` from the repo root (issue #99: resolved via
 /// `git rev-parse --show-toplevel`, not the invocation cwd). A missing file
 /// is a transparent no-op (`Ok(None)`); a corrupt file is a loud
@@ -86,7 +98,8 @@ pub fn load(repo_root: &Path) -> anyhow::Result<Option<Vec<SuppressedFinding>>> 
 
 /// Merge `findings` into `path` (repo-root `furet-suppress.toml`),
 /// sorted by fingerprint and deduplicated. Existing entries and their
-/// reasons are preserved; only new fingerprints are appended.
+/// reasons are preserved; only new fingerprints are appended. Findings
+/// that are not [`is_suppressible`] are never written.
 pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
     let mut entries: Vec<SuppressedFinding> = if path.is_file() {
         let text = std::fs::read_to_string(path)
@@ -97,7 +110,7 @@ pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
     } else {
         Vec::new()
     };
-    for f in findings {
+    for f in findings.iter().filter(|f| is_suppressible(f)) {
         let fp = fingerprint_finding(f);
         if !entries.iter().any(|e| e.fingerprint == fp) {
             entries.push(SuppressedFinding {
@@ -119,18 +132,30 @@ pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
 }
 
 /// Filter `findings` against loaded suppressions; returns the kept
-/// findings and the suppressed count.
+/// findings and the suppressed count. Findings that are not
+/// [`is_suppressible`] are always kept, even when an entry matches.
 pub fn apply(findings: Vec<Finding>, suppressions: &[SuppressedFinding]) -> (Vec<Finding>, usize) {
     let total = findings.len();
     let kept: Vec<Finding> = findings
         .into_iter()
-        .filter(|f| {
-            let fp = fingerprint_finding(f);
-            !suppressions.iter().any(|s| s.fingerprint == fp)
-        })
+        .filter(|f| !is_suppressible(f) || !is_listed(f, suppressions))
         .collect();
     let suppressed = total - kept.len();
     (kept, suppressed)
+}
+
+/// Count findings that match an entry but are not [`is_suppressible`]:
+/// entries [`apply`] ignores, reported on stderr by `review`.
+pub fn ignored_count(findings: &[Finding], suppressions: &[SuppressedFinding]) -> usize {
+    findings
+        .iter()
+        .filter(|f| !is_suppressible(f) && is_listed(f, suppressions))
+        .count()
+}
+
+fn is_listed(f: &Finding, suppressions: &[SuppressedFinding]) -> bool {
+    let fp = fingerprint_finding(f);
+    suppressions.iter().any(|s| s.fingerprint == fp)
 }
 
 /// Suppression entries matching none of `findings`: stale acceptances
@@ -150,15 +175,15 @@ pub fn stale_entries<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        SuppressedFinding, apply, fingerprint, fingerprint_finding, load, merge_and_save,
-        stale_entries,
+        SECRET_RULE, SuppressedFinding, apply, fingerprint, fingerprint_finding, ignored_count,
+        load, merge_and_save, stale_entries,
     };
     use crate::findings::{Confidence, Finding, Origin, Severity};
     use std::path::PathBuf;
 
     fn sample(line: u32, message: &str) -> Finding {
         Finding {
-            rule_id: "sec/hardcoded-secret".to_string(),
+            rule_id: "wf/pull-request-target".to_string(),
             severity: Severity::Issue,
             confidence: Confidence::High,
             file: "secret.py".to_string(),
@@ -222,7 +247,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path: PathBuf = dir.join("furet-suppress.toml");
-        let known = fingerprint("sec/hardcoded-secret", "secret.py", 1, "found api key");
+        let known = fingerprint("wf/pull-request-target", "secret.py", 1, "found api key");
         std::fs::write(
             &path,
             format!("[[findings]]\nfingerprint = \"{known}\"\nreason = \"accepted by owner\"\n"),
@@ -242,7 +267,7 @@ mod tests {
             .collect();
         assert!(fps.windows(2).all(|w| w[0] < w[1]));
         assert!(text.contains("accepted by owner"));
-        assert_eq!(entries[0]["fingerprint"].as_str(), Some(known.as_str()));
+        assert!(fps.contains(&known.as_str()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -261,6 +286,53 @@ mod tests {
         assert_eq!(suppressed, 1);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].message, "found other");
+    }
+
+    fn secret(line: u32, message: &str) -> Finding {
+        Finding {
+            rule_id: SECRET_RULE.to_string(),
+            ..sample(line, message)
+        }
+    }
+
+    #[test]
+    fn merge_and_save_never_records_secrets() {
+        // Arrange: temp dir, one secret finding and one other finding.
+        let dir = std::env::temp_dir().join(format!("furet-merge-sec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path: PathBuf = dir.join("furet-suppress.toml");
+        let other = sample(2, "found other");
+        let findings = vec![secret(1, "AKIA…[20 chars redacted]"), other.clone()];
+        // Act
+        merge_and_save(&path, &findings).unwrap();
+        // Assert: only the non-secret finding was recorded.
+        let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let entries = parsed["findings"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0]["fingerprint"].as_str(),
+            Some(fingerprint_finding(&other).as_str())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_never_suppresses_secrets_and_counts_ignored_entries() {
+        // Arrange: a hand-written entry matching a secret finding (a
+        // same-prefix, same-length key yields the same redacted message).
+        let leaked = secret(1, "AKIA…[20 chars redacted]");
+        let sup = vec![SuppressedFinding {
+            fingerprint: fingerprint_finding(&leaked),
+            reason: Some("placeholder".to_string()),
+        }];
+        // Act
+        let ignored = ignored_count(std::slice::from_ref(&leaked), &sup);
+        let (kept, suppressed) = apply(vec![leaked], &sup);
+        // Assert: the secret is kept and the entry is reported as ignored.
+        assert_eq!(suppressed, 0);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(ignored, 1);
     }
 
     #[test]

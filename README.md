@@ -95,6 +95,8 @@ Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` 
   protected = ["production"]
   ```
 
+- **`furet-suppress.toml`** (optional): accepted findings for `review`; `furet review --record` adds the run's findings, and later runs filter them out, counting them in the JSON `suppressed` field and the SARIF run property `suppressed`. `sec/hardcoded-secret` findings are never recorded or suppressed: remove the secret and rotate it (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
+
 ## CI self-scan
 
 This repository's CI runs a `Furet Scan` job: it builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself.
