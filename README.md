@@ -101,7 +101,7 @@ This repository's CI runs a `Furet Scan` job: it builds the release binary and r
 
 ## Use as a GitHub Action
 
-The root [`action.yml`](action.yml) composite action installs a furet release tarball, runs `furet review` against a base ref, and writes SARIF you can upload with `github/codeql-action/upload-sarif`. The `version` input is required (no latest-release lookup) to keep the action network-light and deterministic; pin it to a released version, e.g. `0.4.4`.
+The root [`action.yml`](action.yml) composite action installs a furet release tarball, runs `furet review` against a base ref, and writes SARIF you can upload with `github/codeql-action/upload-sarif`. The `version` input is required (no latest-release lookup) to keep the action network-light and deterministic; pin it to a released version, e.g. `0.4.6`.
 
 Minimal PR workflow (keyless by default via `no-model: true`; set `no-model: false` plus the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets to enable the decision layer):
 
@@ -119,10 +119,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: clouatre-labs/furet.sh@v1
+      - uses: clouatre-labs/furet.sh@v0.4.6
         with:
-          base: ${{ github.base_ref }}
-          version: 0.4.4
+          base: origin/${{ github.base_ref }}
+          version: 0.4.6
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

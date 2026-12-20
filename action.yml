@@ -29,8 +29,8 @@ runs:
       shell: bash
       run: |
         case "${{ runner.os }}/${{ runner.arch }}" in
-          Linux/X64)   echo "target=x86_64-linux-gnu" >> "$GITHUB_OUTPUT" ;;
-          Linux/ARM64) echo "target=aarch64-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          Linux/X64)   echo "target=x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT" ;;
+          Linux/ARM64) echo "target=aarch64-unknown-linux-gnu" >> "$GITHUB_OUTPUT" ;;
           macOS/ARM64) echo "target=aarch64-apple-darwin" >> "$GITHUB_OUTPUT" ;;
           *)
             echo "::error::Unsupported platform: ${{ runner.os }}/${{ runner.arch }}. Supported: Linux/X64, Linux/ARM64, macOS/ARM64."
@@ -44,13 +44,20 @@ runs:
         FURET_VERSION: ${{ inputs.version }}
         FURET_TARGET: ${{ steps.target.outputs.target }}
       # GITHUB_PATH is the only PATH mechanism in composite actions; the
-      # written value is the runner's own workspace, never untrusted input.
+      # written value is a RUNNER_TEMP directory holding the checksum-verified
+      # release binary, never untrusted input.
       run: | # zizmor: ignore[github-env]
         set -euo pipefail
-        tarball="https://github.com/clouatre-labs/furet.sh/releases/download/v${FURET_VERSION}/furet-${FURET_VERSION}-${FURET_TARGET}.tar.gz"
-        curl -fL --retry 3 "$tarball" | tar -xzf -
-        chmod +x furet
-        printf '%s\n' "$PWD" >> "$GITHUB_PATH"
+        asset="furet-${FURET_VERSION}-${FURET_TARGET}.tar.gz"
+        url="https://github.com/clouatre-labs/furet.sh/releases/download/v${FURET_VERSION}/${asset}"
+        dir="${RUNNER_TEMP}/furet-${FURET_VERSION}"
+        mkdir -p "$dir"
+        cd "$dir"
+        curl -fsSL --retry 3 -o "$asset" "$url"
+        curl -fsSL --retry 3 -o "${asset}.sha256" "${url}.sha256"
+        shasum -a 256 -c "${asset}.sha256"
+        tar -xzf "$asset"
+        printf '%s\n' "${dir}/furet-${FURET_TARGET}" >> "$GITHUB_PATH"
 
     - name: Run furet review
       shell: bash
