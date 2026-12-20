@@ -29,6 +29,8 @@ const TIMEOUT_SECS: u64 = 10;
 const MAX_BYTES_PER_FILE: usize = 4 * 1024;
 /// Byte cap on redacted added-line content across the whole payload.
 const MAX_BYTES_TOTAL: usize = 32 * 1024;
+/// Clef 2 accepts 1 to 64 questions per request (Workers AI model page).
+const MAX_QUESTIONS: usize = 64;
 
 /// Version stamp for the question wording (SPEC §8.2). Bumped whenever the
 /// instruction text in `build_questions` changes; eval envelopes recorded
@@ -333,8 +335,15 @@ pub fn build_questions(findings: &[Finding]) -> Value {
     });
     // One keep/drop/escalate choice question per Layer 0 finding,
     // instructions quoting the finding so the model judges the actual
-    // text. Answers are keyed `finding_<i>` in finding order.
-    for (i, f) in findings.iter().enumerate() {
+    // text. Answers are keyed `finding_<i>` in finding order. Past the
+    // API's question cap only `needs_human` is sent; the gate then keeps
+    // every finding (answer-count mismatch, SPEC §8.2).
+    let per_finding = if findings.len() < MAX_QUESTIONS {
+        findings
+    } else {
+        &[]
+    };
+    for (i, f) in per_finding.iter().enumerate() {
         questions[format!("finding_{i}")] = json!({
             "type": "choice",
             "instructions": format!(
@@ -656,6 +665,30 @@ mod tests {
         assert!(q["criteria"].get("keep").is_some());
         assert!(q["criteria"].get("drop").is_some());
         assert!(q["criteria"].get("escalate").is_some());
+    }
+    #[test]
+    fn questions_respect_api_cap_of_64() {
+        // Arrange
+        let f = Finding {
+            rule_id: "test/rule".into(),
+            severity: crate::findings::Severity::Warning,
+            confidence: crate::findings::Confidence::High,
+            file: "src/a.rs".into(),
+            line: 1,
+            message: "m".into(),
+            remediation: "r".into(),
+            authority: "https://example.test".into(),
+            origin: crate::findings::Origin::Rule,
+        };
+        // Act
+        let at_cap = build_questions(&vec![f.clone(); MAX_QUESTIONS - 1]);
+        let over_cap = build_questions(&vec![f; MAX_QUESTIONS]);
+        // Assert: 63 findings fill the 64-question request exactly.
+        assert_eq!(at_cap.as_object().unwrap().len(), MAX_QUESTIONS);
+        // Assert: 64 findings fall back to needs_human only.
+        let over = over_cap.as_object().unwrap();
+        assert_eq!(over.len(), 1);
+        assert!(over.contains_key("needs_human"));
     }
 
     #[test]
