@@ -9,7 +9,7 @@ use furet_cli::policy;
 use furet_cli::report::OutputFormat;
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
-use review::{OutputFormatArg, ReviewArgs, SeverityArg};
+use review::ReviewArgs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -37,13 +37,13 @@ enum Command {
         path: Option<PathBuf>,
         /// Lowest severity that fails the run.
         #[arg(long, value_enum)]
-        fail_on: Option<SeverityArg>,
+        fail_on: Option<Severity>,
         /// Exclude paths whose component or suffix matches (repeatable).
         #[arg(long = "exclude")]
         excludes: Vec<String>,
         /// Output format.
         #[arg(long, value_enum, default_value = "text")]
-        output: OutputFormatArg,
+        output: OutputFormat,
     },
     /// Inspect or validate the review policy.
     Policy {
@@ -92,7 +92,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             fail_on,
             excludes,
             output,
-        } => scan(path, fail_on, excludes, output.into()),
+        } => scan(path, fail_on, excludes, output),
         Command::Policy { command } => match command {
             PolicyCommand::Validate { policy } => policy_validate(policy),
         },
@@ -104,7 +104,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
 
 fn scan(
     path: Option<PathBuf>,
-    fail_on: Option<SeverityArg>,
+    fail_on: Option<Severity>,
     excludes: Vec<String>,
     output: OutputFormat,
 ) -> anyhow::Result<u8> {
@@ -127,7 +127,7 @@ fn scan(
     });
     let opts = ScanOptions {
         root: scan_root,
-        fail_on: fail_on.map(Severity::from),
+        fail_on,
         excludes,
         output,
         suppress_root,
@@ -148,13 +148,9 @@ fn policy_validate(policy_path: Option<PathBuf>) -> anyhow::Result<u8> {
 fn rules_list() -> anyhow::Result<u8> {
     for rule in registry() {
         let m = rule.meta();
-        let confidence = serde_json::to_value(m.confidence)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
         println!(
             "{}\n  severity: {}\n  confidence: {}\n  {}\n  authority: {}",
-            m.id, m.severity, confidence, m.description, m.authority,
+            m.id, m.severity, m.confidence, m.description, m.authority,
         );
     }
     Ok(0)

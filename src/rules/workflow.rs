@@ -5,7 +5,7 @@
 //! and cron schedules that cannot fire as intended.
 
 use super::{Rule, RuleMeta};
-use crate::findings::{Confidence, Finding, Origin, Severity};
+use crate::findings::{Confidence, Finding, Severity};
 use crate::policy::Policy;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -16,19 +16,9 @@ fn is_workflow(path: &str) -> bool {
     p.starts_with(".github/workflows/") && (p.ends_with(".yml") || p.ends_with(".yaml"))
 }
 
-/// One finding per rule, sharing construction.
-fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
-    Finding {
-        rule_id: meta.id.to_string(),
-        severity: meta.severity,
-        confidence: meta.confidence,
-        file: path.to_string(),
-        line,
-        message,
-        remediation: "see the linked authority for the recommended fix".to_string(),
-        authority: meta.authority.to_string(),
-        origin: Origin::Rule,
-    }
+/// 1-based line number reported for a match starting at `offset`.
+fn line_at(content: &str, offset: usize) -> u32 {
+    content[..offset].lines().count() as u32 + 1
 }
 
 /// Flag `gh pr` / `gh api` usage without a least-privilege permissions block.
@@ -58,6 +48,7 @@ impl Rule for MissingPermission {
             confidence: Confidence::Certain,
             description: "Workflow uses gh pr/gh api without a least-privilege permissions block",
             authority: "https://docs.github.com/actions/security-for-github-actions/security-guides/automatic-token-authentication",
+            remediation: "see the linked authority for the recommended fix",
         };
         &META
     }
@@ -74,7 +65,7 @@ impl Rule for MissingPermission {
         true
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let Some(usage) = GH_WRITE_USAGE.find(content) else {
             return Vec::new();
         };
@@ -83,10 +74,8 @@ impl Rule for MissingPermission {
         if PERMISSIONS_BLOCK.is_match(content) && GRANTED_SCOPE.is_match(content) {
             return Vec::new();
         }
-        let line = content[..usage.start()].lines().count() as u32 + 1;
-        vec![finding(
-            self.meta(),
-            path,
+        let line = line_at(content, usage.start());
+        vec![self.meta().finding(path,
             line,
             "workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy".to_string(),
         )]
@@ -128,6 +117,7 @@ impl Rule for PullRequestTarget {
             confidence: Confidence::High,
             description: "pull_request_target job checks out and executes PR-head code",
             authority: "https://securitylab.github.com/research/github-actions-preventing-pwn-requests/",
+            remediation: "see the linked authority for the recommended fix",
         };
         &META
     }
@@ -144,7 +134,7 @@ impl Rule for PullRequestTarget {
         true
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         if !PR_TARGET_TRIGGER.is_match(content) {
             return Vec::new();
         }
@@ -164,10 +154,8 @@ impl Rule for PullRequestTarget {
         if !RUN_STEP.is_match(content) {
             return Vec::new();
         }
-        let line = content[..checkout.start()].lines().count() as u32 + 1;
-        vec![finding(
-            self.meta(),
-            path,
+        let line = line_at(content, checkout.start());
+        vec![self.meta().finding(path,
             line,
             "workflow triggers on pull_request_target and checks out PR-head code (refs/pull/*/head or head.sha) while running build/test steps in the same untrusted context; a fork can execute arbitrary code with privileged secrets".to_string(),
         )]
@@ -193,6 +181,7 @@ impl Rule for CronWindow {
             confidence: Confidence::Medium,
             description: "Scheduled cron expression can never fire as intended",
             authority: "https://crontab.guru/#0_0_1_*_1",
+            remediation: "see the linked authority for the recommended fix",
         };
         &META
     }
@@ -201,12 +190,12 @@ impl Rule for CronWindow {
         is_workflow(path)
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let mut findings = Vec::new();
         for cap in CRON_LINE.captures_iter(content) {
             let whole = cap.get(0).expect("match 0 exists");
             let expr = cap.get(1).expect("group 1 exists").as_str().trim();
-            let line = content[..whole.start()].lines().count() as u32 + 1;
+            let line = line_at(content, whole.start());
             let fields: Vec<&str> = expr.split_whitespace().collect();
             let message = if fields.len() != 5 {
                 Some(format!(
@@ -221,7 +210,7 @@ impl Rule for CronWindow {
                 None
             };
             if let Some(msg) = message {
-                findings.push(finding(self.meta(), path, line, msg));
+                findings.push(self.meta().finding(path, line, msg));
             }
         }
         findings
@@ -249,6 +238,7 @@ impl Rule for EnvMismatch {
             confidence: Confidence::Certain,
             description: "Workflow uses an environment that is not declared in the [environments] table of furet.toml",
             authority: "https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments",
+            remediation: "see the linked authority for the recommended fix",
         };
         &META
     }
@@ -257,12 +247,7 @@ impl Rule for EnvMismatch {
         is_workflow(path)
     }
 
-    fn check(&self, _path: &str, _content: &str) -> Vec<Finding> {
-        // Pure path: no inventory, so no protected set to check against.
-        Vec::new()
-    }
-
-    fn check_with(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding> {
         // Missing or empty inventory is a no-op, never an error.
         if policy.protected_environments.is_empty() {
             return Vec::new();
@@ -273,7 +258,7 @@ impl Rule for EnvMismatch {
             for cap in re.captures_iter(content) {
                 let whole = cap.get(0).expect("match 0 exists");
                 let name = cap.get(1).expect("group 1 exists").as_str().trim();
-                let line = content[..whole.start()].lines().count() as u32 + 1;
+                let line = line_at(content, whole.start());
                 used.push((name.to_string(), line));
             }
         }
@@ -282,7 +267,7 @@ impl Rule for EnvMismatch {
                 let msg = format!(
                     "environment `{name}` is not declared in the [environments] table of furet.toml; add it to the protected inventory or use a declared environment"
                 );
-                findings.push(finding(self.meta(), path, line, msg));
+                findings.push(self.meta().finding(path, line, msg));
             }
         }
         findings
@@ -300,7 +285,7 @@ mod tests {
         let content = "jobs:\n  deploy:\n    environment: production\n";
         let policy = Policy::default();
         // Act: run with an empty protected list.
-        let findings = rule.check_with("positive.yml", content, &policy);
+        let findings = rule.check("positive.yml", content, &policy);
         // Assert: no-op, never an error.
         assert!(findings.is_empty());
     }
@@ -315,7 +300,7 @@ mod tests {
             ..Policy::default()
         };
         // Act: run against the workflow.
-        let findings = rule.check_with("positive.yml", content, &policy);
+        let findings = rule.check("positive.yml", content, &policy);
         // Assert: the block-form name resolves and fires once.
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, "wf/env-mismatch");
@@ -332,7 +317,7 @@ mod cron_tests {
         let rule = CronWindow;
         let content = "on:\n  schedule:\n    - cron: '0 0 1 * 1'\n";
         // Act
-        let findings = rule.check("positive.yml", content);
+        let findings = rule.check("positive.yml", content, &Policy::default());
         // Assert: message describes crontab(5) OR semantics, not AND.
         assert_eq!(findings.len(), 1);
         let msg = &findings[0].message;

@@ -3,14 +3,15 @@
 
 //! Report envelope and text/JSON/SARIF renderers.
 
+use crate::decision::RiskArea;
 use crate::findings::{Finding, Severity};
+use crate::policy::Verdict;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Output format for CLI reports (`review` and `scan`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum OutputFormat {
-    #[default]
     Text,
     Json,
     Sarif,
@@ -38,15 +39,30 @@ pub fn print_stdout(text: &str) {
 pub struct Report {
     pub schema: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub layer: Option<String>,
+    pub layer: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<String>,
+    pub verdict: Option<Verdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub risk_area: Option<String>,
+    pub risk_area: Option<RiskArea>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_human: Option<f64>,
+    /// Findings filtered by `furet-suppress.toml` (issue #168); `review`
+    /// sets it only when non-zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppressed: Option<usize>,
+    /// Layer 1 outcome (issue #101); set by `review` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer1: Option<Layer1Outcome>,
     pub findings: Vec<Finding>,
     pub summary: Summary,
+}
+
+/// Whether the decision layer ran, failed, or was skipped, and how many
+/// `drop` decisions the severity floor rejected (issue #101).
+#[derive(Debug, Serialize)]
+pub struct Layer1Outcome {
+    pub status: &'static str,
+    pub rejected_drops: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,27 +85,14 @@ impl Report {
             verdict: None,
             risk_area: None,
             needs_human: None,
+            suppressed: None,
+            layer1: None,
             summary: Summary {
                 total: findings.len(),
                 by_severity,
             },
             findings,
         }
-    }
-
-    /// Attach review-gate metadata (`layer`, `verdict`, `risk_area`, and optional `needs_human` score).
-    pub fn with_gate_metadata(
-        mut self,
-        layer: &str,
-        verdict: &str,
-        risk_area: &str,
-        needs_human: Option<f64>,
-    ) -> Self {
-        self.layer = Some(layer.to_string());
-        self.verdict = Some(verdict.to_string());
-        self.risk_area = Some(risk_area.to_string());
-        self.needs_human = needs_human;
-        self
     }
 
     /// Human-readable text rendering.
@@ -121,31 +124,9 @@ impl Report {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
-    /// Minimal SARIF 2.1.0 rendering (no Layer 1 outcome metadata).
+    /// SARIF 2.1.0 rendering. The Layer 1 outcome and the suppressed count
+    /// join the run's property bag only (issues #101, #168), never `results`.
     pub fn render_sarif(&self) -> anyhow::Result<String> {
-        self.render_sarif_with_layer(None, 0)
-    }
-
-    /// SARIF 2.1.0 with the Layer 1 outcome attached to the run's property
-    /// bag (issue #101): gate outcome stays out of SARIF `results` and is
-    /// surfaced as machine-readable run properties only.
-    pub fn render_sarif_with_layer(
-        &self,
-        layer1_status: Option<&str>,
-        rejected_drops: usize,
-    ) -> anyhow::Result<String> {
-        self.render_sarif_with_outcome(layer1_status, rejected_drops, 0)
-    }
-
-    /// SARIF 2.1.0 with the Layer 1 outcome plus the acceptance-tracking
-    /// count (issue #168): `suppressed` joins the run properties when > 0,
-    /// mirroring the JSON report's top-level `suppressed` field.
-    pub fn render_sarif_with_outcome(
-        &self,
-        layer1_status: Option<&str>,
-        rejected_drops: usize,
-        suppressed: usize,
-    ) -> anyhow::Result<String> {
         use crate::rules::registry;
 
         let rules: Vec<serde_json::Value> = registry()
@@ -177,18 +158,12 @@ impl Report {
             })
             .collect();
         let mut run_properties = serde_json::Map::new();
-        if let Some(status) = layer1_status {
-            run_properties.insert(
-                "layer1Status".to_string(),
-                serde_json::Value::String(status.to_string()),
-            );
-            run_properties.insert(
-                "rejectedDrops".to_string(),
-                serde_json::json!(rejected_drops),
-            );
+        if let Some(outcome) = &self.layer1 {
+            run_properties.insert("layer1Status".into(), outcome.status.into());
+            run_properties.insert("rejectedDrops".into(), outcome.rejected_drops.into());
         }
-        if suppressed > 0 {
-            run_properties.insert("suppressed".to_string(), serde_json::json!(suppressed));
+        if let Some(suppressed) = self.suppressed {
+            run_properties.insert("suppressed".into(), suppressed.into());
         }
         let mut run = serde_json::json!({
             "tool": {
@@ -223,7 +198,21 @@ fn sarif_level(severity: Severity) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::Report;
+    use super::{Layer1Outcome, Report};
+    use crate::decision::RiskArea;
+    use crate::policy::Verdict;
+
+    /// A review-shaped report: Layer 1 skipped, `suppressed` findings filtered.
+    fn review_report(suppressed: Option<usize>) -> Report {
+        Report {
+            suppressed,
+            layer1: Some(Layer1Outcome {
+                status: "skipped",
+                rejected_drops: 0,
+            }),
+            ..Report::new(Vec::new())
+        }
+    }
 
     #[test]
     fn report_new_omits_optional_gate_fields_in_json() {
@@ -238,12 +227,13 @@ mod tests {
 
     #[test]
     fn report_with_gate_metadata_serializes_fields_in_json() {
-        let report = Report::new(Vec::new()).with_gate_metadata(
-            "decision",
-            "request_changes",
-            "money",
-            Some(0.42),
-        );
+        let report = Report {
+            layer: Some("decision"),
+            verdict: Some(Verdict::RequestChanges),
+            risk_area: Some(RiskArea::Money),
+            needs_human: Some(0.42),
+            ..Report::new(Vec::new())
+        };
         let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
         assert_eq!(json["layer"], "decision");
         assert_eq!(json["verdict"], "request_changes");
@@ -254,14 +244,10 @@ mod tests {
     #[test]
     fn sarif_run_properties_carry_suppressed_count() {
         // Arrange
-        let report = Report::new(Vec::new());
+        let report = review_report(Some(2));
         // Act
-        let sarif: serde_json::Value = serde_json::from_str(
-            &report
-                .render_sarif_with_outcome(Some("skipped"), 0, 2)
-                .unwrap(),
-        )
-        .unwrap();
+        let sarif: serde_json::Value =
+            serde_json::from_str(&report.render_sarif().unwrap()).unwrap();
         // Assert: count sits beside the Layer 1 outcome.
         let props = &sarif["runs"][0]["properties"];
         assert_eq!(props["suppressed"], 2);
@@ -269,16 +255,12 @@ mod tests {
     }
 
     #[test]
-    fn sarif_omits_suppressed_when_zero() {
+    fn sarif_omits_suppressed_when_unset() {
         // Arrange
-        let report = Report::new(Vec::new());
+        let report = review_report(None);
         // Act
-        let sarif: serde_json::Value = serde_json::from_str(
-            &report
-                .render_sarif_with_outcome(Some("skipped"), 0, 0)
-                .unwrap(),
-        )
-        .unwrap();
+        let sarif: serde_json::Value =
+            serde_json::from_str(&report.render_sarif().unwrap()).unwrap();
         // Assert: absent, like the JSON report's `suppressed` field.
         assert!(sarif["runs"][0]["properties"].get("suppressed").is_none());
     }

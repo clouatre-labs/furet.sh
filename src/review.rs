@@ -4,12 +4,12 @@
 //! `furet review` subcommand: Layer 0 rules plus optional Layer 1 decision
 //! model, acceptance tracking, and report rendering.
 
-use clap::{Args, ValueEnum};
+use clap::Args;
 use furet_cli::decision::{self, DecisionLayer};
 use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
 use furet_cli::policy::{self, Verdict};
-use furet_cli::report::{OutputFormat, Report, print_stdout};
+use furet_cli::report::{Layer1Outcome, OutputFormat, Report, print_stdout};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
 use std::path::PathBuf;
@@ -28,10 +28,10 @@ pub(crate) struct ReviewArgs {
     pub(crate) staged: bool,
     /// Lowest severity that fails the run (overrides policy.fail_on).
     #[arg(long, value_enum)]
-    pub(crate) fail_on: Option<SeverityArg>,
+    pub(crate) fail_on: Option<Severity>,
     /// Output format.
     #[arg(long, value_enum, default_value = "text")]
-    pub(crate) output: OutputFormatArg,
+    pub(crate) output: OutputFormat,
     /// Force Layer 0 only (skip the decision-model call).
     #[arg(long, default_value_t = false)]
     pub(crate) no_model: bool,
@@ -46,116 +46,31 @@ pub(crate) struct ReviewArgs {
     pub(crate) no_suppress: bool,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub(crate) enum SeverityArg {
-    Info,
-    Suggestion,
-    Warning,
-    Issue,
-}
-
-impl From<SeverityArg> for Severity {
-    fn from(s: SeverityArg) -> Self {
-        match s {
-            SeverityArg::Info => Severity::Info,
-            SeverityArg::Suggestion => Severity::Suggestion,
-            SeverityArg::Warning => Severity::Warning,
-            SeverityArg::Issue => Severity::Issue,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum OutputFormatArg {
-    Text,
-    Json,
-    Sarif,
-}
-
-impl From<OutputFormatArg> for OutputFormat {
-    fn from(o: OutputFormatArg) -> Self {
-        match o {
-            OutputFormatArg::Text => OutputFormat::Text,
-            OutputFormatArg::Json => OutputFormat::Json,
-            OutputFormatArg::Sarif => OutputFormat::Sarif,
-        }
-    }
-}
-
 /// Dispatch the `review` subcommand.
-pub(crate) fn run(
-    ReviewArgs {
-        reference,
-        base,
-        staged,
-        fail_on,
-        output,
-        no_model,
-        policy,
-        record,
-        no_suppress,
-    }: ReviewArgs,
-) -> anyhow::Result<u8> {
-    review(
-        reference,
-        base,
-        staged,
-        policy,
-        ReviewFlags {
-            fail_on,
-            output: output.into(),
-            no_model,
-            record,
-            no_suppress,
-        },
-    )
-}
-
-/// Bundled `review` flags; keeps the function signature small.
-#[derive(Debug, Default, Clone, Copy)]
-struct ReviewFlags {
-    fail_on: Option<SeverityArg>,
-    output: OutputFormat,
-    no_model: bool,
-    record: bool,
-    no_suppress: bool,
-}
-
-fn review(
-    reference: Option<String>,
-    base: Option<String>,
-    staged: bool,
-    policy_path: Option<PathBuf>,
-    flags: ReviewFlags,
-) -> anyhow::Result<u8> {
+pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
     // Fail-closed targeting (issue #99): resolve the repo root once; a
     // failure here is an environment error (exit 2 via main), never a
     // findings verdict. `--base` values starting with '-' are rejected
     // before any git invocation so they cannot inject diff options.
     let repo_root = diff::repo_root()?;
-    if let Some(b) = base.as_deref()
+    if let Some(b) = args.base.as_deref()
         && b.starts_with('-')
     {
         anyhow::bail!("--base must be a ref, not an option (got {b:?})");
     }
-    let (policy, notes) = policy::load(policy_path.as_deref(), &repo_root)?;
+    let (policy, notes) = policy::load(args.policy.as_deref(), &repo_root)?;
     for note in notes {
         eprintln!("{note}");
     }
 
-    let target = if staged {
+    let target = if args.staged {
         DiffTarget::Staged
-    } else if let (Some(b), Some(r)) = (base.clone(), reference.clone()) {
-        DiffTarget::Range {
-            base: b,
-            reference: r,
-        }
-    } else if let Some(b) = base.clone() {
+    } else if let Some(base) = args.base {
         // `--base <b>` alone reviews the branch against its merge base
         // with HEAD: the three-dot PR diff the README documents.
         DiffTarget::Range {
-            base: b,
-            reference: "HEAD".to_string(),
+            base,
+            reference: args.reference.unwrap_or_else(|| "HEAD".to_string()),
         }
     } else {
         DiffTarget::WorkingTree
@@ -183,27 +98,29 @@ fn review(
             // filter (issue #105): their findings anchor at line 1 and
             // fire whenever the file is part of the diff.
             let whole_file = r.whole_file();
-            findings.extend(r.check_with(&f.path, &content, &policy).into_iter().filter(
-                |finding| {
-                    whole_file
-                        || unscoped
-                        || ranges
-                            .iter()
-                            .any(|&(start, end)| finding.line >= start && finding.line <= end)
-                },
-            ));
+            findings.extend(
+                r.check(&f.path, &content, &policy)
+                    .into_iter()
+                    .filter(|finding| {
+                        whole_file
+                            || unscoped
+                            || ranges
+                                .iter()
+                                .any(|&(start, end)| finding.line >= start && finding.line <= end)
+                    }),
+            );
         }
     }
 
     // Acceptance tracking: filter out findings accepted in the repo-root
     // furet-suppress.toml, or record the current findings into it. A
     // missing file is a no-op; a corrupt one fails loudly (exit 2).
-    let suppressions = if flags.no_suppress {
+    let suppressions = if args.no_suppress {
         None
     } else {
         suppress::load(&repo_root)?
     };
-    if flags.record {
+    if args.record {
         let refused = findings
             .iter()
             .filter(|f| !suppress::is_suppressible(f))
@@ -235,16 +152,17 @@ fn review(
         eprintln!("{suppressed} finding(s) suppressed (furet-suppress.toml)");
     }
 
+    let risk_area = decision::classify_risk_area(&files);
     // Layer 1: one Clef 2 call; missing keys or a failed call degrade to
     // Layer 0 only (SPEC §8.4). Never fatal, no retries. Skipped entirely
     // when acceptance tracking left no findings to decide on.
-    let layer: DecisionLayer = if flags.no_model || findings.is_empty() {
+    let layer: DecisionLayer = if args.no_model || findings.is_empty() {
         DecisionLayer::Skipped
     } else {
         match decision::credentials() {
             None => DecisionLayer::Skipped,
             Some(creds) => {
-                let state = decision::build_state(&files, &findings);
+                let state = decision::build_state(&files, &findings, risk_area);
                 let questions = decision::build_questions(&findings);
                 match decision::call(&creds, &state, &questions) {
                     Ok(answers) => DecisionLayer::Active(answers),
@@ -253,7 +171,7 @@ fn review(
             }
         }
     };
-    if flags.output == OutputFormat::Text {
+    if args.output == OutputFormat::Text {
         print_stdout(&format!("{}\n", layer.header()));
     }
     if let DecisionLayer::Failed(warning) = &layer {
@@ -263,76 +181,42 @@ fn review(
     }
 
     // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
-    let risk_area = decision::classify_risk_area(&files);
-    let (verdict, rejected_drops) =
-        policy.apply_gate_with_outcome(&mut findings, risk_area, layer.answers());
-    let layer1 = layer1_outcome(&layer, rejected_drops);
-
-    let layer_name = if layer.answers().is_some() {
-        "decision"
-    } else {
-        "deterministic"
+    let answers = layer.answers();
+    let (verdict, rejected_drops) = policy.apply_gate(&mut findings, risk_area, answers);
+    let report = Report {
+        layer: Some(if answers.is_some() {
+            "decision"
+        } else {
+            "deterministic"
+        }),
+        verdict: Some(verdict),
+        risk_area: Some(risk_area),
+        needs_human: answers.map(|a| a.needs_human),
+        suppressed: (suppressed > 0).then_some(suppressed),
+        layer1: Some(Layer1Outcome {
+            status: layer.status(),
+            rejected_drops,
+        }),
+        ..Report::new(findings)
     };
-    let report = Report::new(findings).with_gate_metadata(
-        layer_name,
-        verdict.as_str(),
-        risk_area.as_str(),
-        layer.answers().map(|a| a.needs_human),
-    );
-    let text_report = report.render_text();
-    match flags.output {
-        OutputFormat::Text => print_stdout(&text_report),
-        OutputFormat::Json => {
-            // Inject `suppressed` and the Layer 1 outcome after rendering so
-            // `Report` itself never gains fields (any new field breaks
-            // downstream exhaustive struct literals — a semver major). Format
-            // stays identical to `render_json` apart from the added keys.
-            let mut json: serde_json::Value = serde_json::from_str(&report.render_json()?)?;
-            if suppressed > 0 {
-                json["suppressed"] = serde_json::json!(suppressed);
+    match args.output {
+        OutputFormat::Text => {
+            print_stdout(&report.render_text());
+            if let Some(answers) = answers {
+                let line = policy::decision_line(risk_area, answers, verdict);
+                print_stdout(&format!("{line}\n"));
             }
-            json["layer1"] = layer1;
-            print_stdout(&format!("{}\n", serde_json::to_string_pretty(&json)?));
         }
-        OutputFormat::Sarif => {
-            print_stdout(&format!(
-                "{}\n",
-                report.render_sarif_with_outcome(
-                    Some(layer.status()),
-                    rejected_drops,
-                    suppressed
-                )?
-            ));
-        }
-    }
-    if flags.output == OutputFormat::Text
-        && let Some(answers) = layer.answers()
-    {
-        print_stdout(&format!(
+        // Review JSON keeps the key-sorted layout of `serde_json::Value`.
+        OutputFormat::Json => print_stdout(&format!(
             "{}\n",
-            policy.decision_line(risk_area, answers, verdict)
-        ));
+            serde_json::to_string_pretty(&serde_json::to_value(&report)?)?
+        )),
+        OutputFormat::Sarif => print_stdout(&format!("{}\n", report.render_sarif()?)),
     }
-    let fail_threshold = effective_fail_on(flags.fail_on.map(Severity::from), policy.fail_on);
-    let severity_breach = report.findings.iter().any(|f| f.severity >= fail_threshold);
+    let fail_on = args.fail_on.unwrap_or(policy.fail_on);
+    let severity_breach = report.findings.iter().any(|f| f.severity >= fail_on);
     Ok(gate_exit(verdict, severity_breach))
-}
-
-/// Effective `--fail-on` threshold: an explicit CLI flag overrides
-/// `policy.fail_on`; otherwise the policy default applies.
-fn effective_fail_on(cli: Option<Severity>, policy: Severity) -> Severity {
-    cli.unwrap_or(policy)
-}
-
-/// The Layer 1 outcome injected additively into JSON reports (issue #101):
-/// whether the decision layer ran, and how many `drop` decisions were
-/// rejected by the severity floor. Skipped/failed are surfaced with the
-/// same key so a degraded run is visible to machine consumers.
-fn layer1_outcome(layer: &DecisionLayer, rejected_drops: usize) -> serde_json::Value {
-    serde_json::json!({
-        "status": layer.status(),
-        "rejected_drops": rejected_drops,
-    })
 }
 
 /// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
@@ -347,24 +231,8 @@ fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_fail_on, gate_exit, layer1_outcome};
-    use furet_cli::decision::DecisionLayer;
-    use furet_cli::findings::Severity;
+    use super::gate_exit;
     use furet_cli::policy::Verdict;
-
-    #[test]
-    fn layer1_outcome_reports_status_and_rejected_drops() {
-        // Arrange: all three decision-layer states.
-        let skipped = DecisionLayer::Skipped;
-        let failed = DecisionLayer::Failed("call failed".to_string());
-        // Act + Assert: status string flows through; rejected_drops passes verbatim.
-        assert_eq!(layer1_outcome(&skipped, 0)["status"], "skipped");
-        assert_eq!(layer1_outcome(&failed, 0)["status"], "failed");
-        let outcome = layer1_outcome(&skipped, 2);
-        assert_eq!(outcome["rejected_drops"], 2);
-        // Failure carries the warning in the text header, not in the JSON key.
-        assert!(skipped.status() != failed.status());
-    }
 
     #[test]
     fn needs_human_verdict_exits_one() {
@@ -381,27 +249,5 @@ mod tests {
     fn severity_breach_exits_one_and_approve_exits_zero() {
         assert_eq!(gate_exit(Verdict::Approve, true), 1);
         assert_eq!(gate_exit(Verdict::Approve, false), 0);
-    }
-
-    #[test]
-    fn effective_fail_on_cli_overrides_policy_default() {
-        // Arrange: default policy requires Issue, CLI requests Warning.
-        let cli = Some(Severity::Warning);
-        let policy = Severity::Issue;
-        // Act
-        let effective = effective_fail_on(cli, policy);
-        // Assert
-        assert_eq!(effective, Severity::Warning);
-    }
-
-    #[test]
-    fn effective_fail_on_falls_back_to_policy_when_omitted() {
-        // Arrange: no CLI flag, policy requires Issue.
-        let cli = None;
-        let policy = Severity::Issue;
-        // Act
-        let effective = effective_fail_on(cli, policy);
-        // Assert
-        assert_eq!(effective, Severity::Issue);
     }
 }

@@ -5,7 +5,8 @@
 //! that flag silent defaults after parse calls and permissive unknown arms.
 
 use super::{Rule, RuleMeta};
-use crate::findings::{Confidence, Finding, Origin, Severity};
+use crate::findings::{Confidence, Finding, Severity};
+use crate::policy::Policy;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -14,20 +15,6 @@ fn is_source(path: &str) -> bool {
     [".rs", ".ts", ".mts", ".cts", ".js", ".mjs"]
         .iter()
         .any(|ext| path.ends_with(ext))
-}
-
-fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
-    Finding {
-        rule_id: meta.id.to_string(),
-        severity: meta.severity,
-        confidence: meta.confidence,
-        file: path.to_string(),
-        line,
-        message,
-        remediation: "handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting".to_string(),
-        authority: meta.authority.to_string(),
-        origin: Origin::Rule,
-    }
 }
 
 /// Line looks like a parse/deserialize call.
@@ -77,6 +64,7 @@ impl Rule for FailOpenCast {
             confidence: Confidence::Medium,
             description: "Parsing failure silently falls back to a default value",
             authority: "https://furet.sh/rules/parse/fail-open-cast",
+            remediation: "handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting",
         };
         &META
     }
@@ -85,7 +73,7 @@ impl Rule for FailOpenCast {
         is_source(path)
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (i, line) in content.lines().enumerate() {
             let kind = if PARSE_CALL.is_match(line) {
@@ -105,9 +93,7 @@ impl Rule for FailOpenCast {
                 None
             };
             if let Some(kind) = kind {
-                findings.push(finding(
-                    self.meta(),
-                    path,
+                findings.push(self.meta().finding(path,
                     (i + 1) as u32,
                     format!(
                         "parsing failure silently produces a default: this line falls back to {kind}"
@@ -130,6 +116,7 @@ impl Rule for UnknownToPermissive {
             confidence: Confidence::Medium,
             description: "Unknown/unrecognized input maps to an enabled or live state",
             authority: "https://furet.sh/rules/parse/unknown-to-permissive",
+            remediation: "handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting",
         };
         &META
     }
@@ -138,7 +125,7 @@ impl Rule for UnknownToPermissive {
         is_source(path)
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let lines: Vec<&str> = content.lines().collect();
         let parse_lines: Vec<usize> = lines
             .iter()
@@ -163,9 +150,7 @@ impl Rule for UnknownToPermissive {
             }
             let near_parse = parse_lines.iter().any(|p| p.abs_diff(i) <= CONTEXT_WINDOW);
             if near_parse {
-                findings.push(finding(
-                    self.meta(),
-                    path,
+                findings.push(self.meta().finding(path,
                     (i + 1) as u32,
                     "unknown input arm maps to an enabled/live/true state near a parse or validate call; unrecognized input should fail closed".to_string(),
                 ));

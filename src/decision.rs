@@ -16,6 +16,7 @@
 
 use crate::diff::ChangedFile;
 use crate::findings::Finding;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -106,7 +107,8 @@ impl DecisionLayer {
 }
 
 /// Risk areas classified deterministically from changed paths and added lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RiskArea {
     None,
     Money,
@@ -123,17 +125,6 @@ impl RiskArea {
             RiskArea::Auth => "auth",
             RiskArea::Ci => "ci",
             RiskArea::Data => "data",
-        }
-    }
-
-    pub fn parse(s: &str) -> anyhow::Result<Self> {
-        match s {
-            "none" => Ok(RiskArea::None),
-            "money" => Ok(RiskArea::Money),
-            "auth" => Ok(RiskArea::Auth),
-            "ci" => Ok(RiskArea::Ci),
-            "data" => Ok(RiskArea::Data),
-            other => Err(anyhow::anyhow!("unknown risk_area choice: {other:?}")),
         }
     }
 }
@@ -208,22 +199,12 @@ pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
 }
 
 /// Parsed keep/drop/escalate choice from a per-finding answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Choice {
     Keep,
     Drop,
     Escalate,
-}
-
-impl Choice {
-    fn parse(s: &str) -> anyhow::Result<Self> {
-        match s {
-            "keep" => Ok(Choice::Keep),
-            "drop" => Ok(Choice::Drop),
-            "escalate" => Ok(Choice::Escalate),
-            other => Err(anyhow::anyhow!("unknown finding choice: {other:?}")),
-        }
-    }
 }
 
 /// Per-finding decision from the generated keep/drop/escalate question.
@@ -264,7 +245,7 @@ fn redact_added_line(line: &str, in_key: &mut bool) -> String {
 /// file contents. Files whose hunks retain no added lines degrade to the
 /// metadata-only summary. Truncation from the byte caps is marked with a
 /// boolean at the file and diff level.
-pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
+pub fn build_state(files: &[ChangedFile], findings: &[Finding], risk_area: RiskArea) -> Value {
     let mut total_bytes = 0usize;
     let mut diff_truncated = false;
     let file_summaries: Vec<Value> = files
@@ -323,7 +304,6 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
         .iter()
         .map(|f| serde_json::to_value(f).unwrap_or_else(|_| json!({"rule_id": f.rule_id})))
         .collect();
-    let risk_area = classify_risk_area(files);
     json!({
         "diff": {
             "files": file_summaries,
@@ -376,30 +356,40 @@ pub fn build_questions(findings: &[Finding]) -> Value {
     questions
 }
 
-/// Parse the `result.answers` object into typed answers. Errors on missing
-/// or malformed core answers. Per-finding answers (`finding_<i>`) are
-/// collected in order; a missing or malformed one degrades the whole call
-/// so the gate keeps every finding (SPEC §8.4 semantics).
+/// The `needs_human` answer: a `noul` probability.
+#[derive(Deserialize)]
+struct NoulAnswer {
+    noul: f64,
+}
+
+/// A per-finding answer: the model's explicit choice.
+#[derive(Deserialize)]
+struct ChoiceAnswer {
+    choice: Choice,
+}
+
+/// Parse the `result.answers` object into typed answers. Errors on a
+/// missing, malformed, or out-of-range (not a finite value in [0, 1])
+/// `needs_human` probability. Per-finding answers (`finding_<i>`) are
+/// collected in order; a malformed one fails the whole call, so the gate
+/// keeps every finding (SPEC §8.4 semantics).
 pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
     let needs_human = answers
         .get("needs_human")
-        .and_then(|a| a.get("noul"))
-        .and_then(Value::as_f64)
-        .ok_or_else(|| anyhow::anyhow!("needs_human answer missing noul probability"))?;
-
-    let mut finding_decisions = Vec::new();
-    for idx in 0.. {
-        let Some(a) = answers.get(format!("finding_{idx}")) else {
-            break;
-        };
-        let choice_str = a
-            .get("choice")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("finding_{idx} answer missing choice"))?;
-        let choice = Choice::parse(choice_str)?;
-        finding_decisions.push(FindingDecision { choice });
-    }
-
+        .and_then(|a| NoulAnswer::deserialize(a).ok())
+        .map(|a| a.noul)
+        .filter(|p| (0.0..=1.0).contains(p))
+        .ok_or_else(|| {
+            anyhow::anyhow!("needs_human answer missing a noul probability in [0, 1]")
+        })?;
+    let finding_decisions = (0..)
+        .map_while(|i| answers.get(format!("finding_{i}")).map(|a| (i, a)))
+        .map(|(i, a)| {
+            ChoiceAnswer::deserialize(a)
+                .map(|a| FindingDecision { choice: a.choice })
+                .map_err(|e| anyhow::anyhow!("finding_{i} answer: {e}"))
+        })
+        .collect::<anyhow::Result<_>>()?;
     Ok(DecisionAnswers {
         needs_human,
         finding_decisions,
@@ -482,6 +472,29 @@ mod tests {
         assert!(parse_answers(&empty).is_err());
         let bad = json!({"needs_human": {"type": "noul", "noul": "high"}});
         assert!(parse_answers(&bad).is_err());
+    }
+
+    #[test]
+    fn needs_human_accepts_the_unit_interval_bounds() {
+        // Arrange
+        let bounds = [0.0, 1.0].map(|p| json!({"needs_human": {"noul": p}}));
+        // Act
+        let parsed: Vec<f64> = bounds
+            .iter()
+            .map(|a| parse_answers(a).unwrap().needs_human)
+            .collect();
+        // Assert
+        assert_eq!(parsed, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn needs_human_outside_unit_interval_fails_the_call() {
+        // Arrange: probabilities a model must never return.
+        let out_of_range = [-0.1, 1.5, 1e300].map(|p| json!({"needs_human": {"noul": p}}));
+        // Act + Assert: rejected, so the failed-call degradation applies.
+        for answers in &out_of_range {
+            assert!(parse_answers(answers).is_err(), "accepted {answers}");
+        }
     }
 
     #[test]
@@ -662,9 +675,9 @@ mod tests {
             authority: "https://example.test".into(),
             origin: crate::findings::Origin::Rule,
         }];
-        let state = build_state(&files, &findings);
+        let state = build_state(&files, &findings, RiskArea::Money);
         assert_eq!(state["context"]["file_count"], 1);
-        assert_eq!(state["context"]["risk_area"], "none");
+        assert_eq!(state["context"]["risk_area"], "money");
         assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
         assert_eq!(state["diff"]["files"][0]["path"], "src/a.rs");
         assert_eq!(state["diff"]["files"][0]["added"], 4);
@@ -725,7 +738,7 @@ mod tests {
                 ],
             }],
         }];
-        let state = build_state(&files, &[]);
+        let state = build_state(&files, &[], RiskArea::None);
         let entry = &state["diff"]["files"][0];
         let lines: Vec<String> = entry["added_lines"]
             .as_array()
@@ -751,7 +764,7 @@ mod tests {
                 added_lines: many,
             }],
         }];
-        let state = build_state(&big, &[]);
+        let state = build_state(&big, &[], RiskArea::None);
         assert_eq!(state["diff"]["files"][0]["truncated"], true);
         assert_eq!(state["diff"]["truncated"], true);
         let total: usize = state["diff"]["files"][0]["added_lines"]
@@ -774,7 +787,7 @@ mod tests {
                 added_lines: Vec::new(),
             }],
         }];
-        let state = build_state(&files, &[]);
+        let state = build_state(&files, &[], RiskArea::None);
         let entry = &state["diff"]["files"][0];
         assert!(entry.get("added_lines").is_none());
         assert_eq!(entry["removed"], 2);
@@ -783,7 +796,7 @@ mod tests {
     #[test]
     fn questions_envelope_stamps_wording_version_and_only_emits_kept_questions() {
         let questions = build_questions(&[]);
-        let state = build_state(&[], &[]);
+        let state = build_state(&[], &[], RiskArea::None);
         assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
         assert_eq!(state["context"]["risk_area"], "none");
         assert!(
@@ -840,7 +853,7 @@ mod tests {
             }],
         };
         // Act
-        let state = build_state(&[file], &[]);
+        let state = build_state(&[file], &[], RiskArea::None);
         let headers = state["diff"]["files"][0]["hunks"]
             .as_array()
             .unwrap()
@@ -885,7 +898,7 @@ mod tests {
             hunks: vec![hunk(lines)],
         };
         // Act: serialize the full request state, as sent.
-        let state = build_state(&[file], &[]);
+        let state = build_state(&[file], &[], RiskArea::None);
         let sent = state.to_string();
         // Assert: no body line leaves; context outside the block survives.
         assert!(body.iter().all(|b| !sent.contains(b.as_str())));
@@ -908,7 +921,7 @@ mod tests {
             hunks: vec![hunk(vec!["let c = 3;".to_string()])],
         };
         // Act
-        let state = build_state(&[key_file, next_file], &[]);
+        let state = build_state(&[key_file, next_file], &[], RiskArea::None);
         let sent = state.to_string();
         // Assert
         assert!(body.iter().all(|b| !sent.contains(b.as_str())));

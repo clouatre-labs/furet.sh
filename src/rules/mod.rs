@@ -9,18 +9,37 @@ pub mod parsing;
 pub mod secrets;
 pub mod workflow;
 
-use crate::findings::Finding;
+use crate::findings::{Confidence, Finding, Origin, Severity};
 use crate::policy::Policy;
 
 /// Static metadata for a rule, surfaced by `furet rules list`.
 #[derive(Debug, Clone)]
 pub struct RuleMeta {
     pub id: &'static str,
-    pub severity: crate::findings::Severity,
-    pub confidence: crate::findings::Confidence,
+    pub severity: Severity,
+    pub confidence: Confidence,
     pub description: &'static str,
     /// URL of the authoritative source for this rule.
     pub authority: &'static str,
+    /// Default fix guidance attached to every finding.
+    pub remediation: &'static str,
+}
+
+impl RuleMeta {
+    /// A finding of this rule at `path:line`.
+    pub fn finding(&self, path: &str, line: u32, message: String) -> Finding {
+        Finding {
+            rule_id: self.id.to_string(),
+            severity: self.severity,
+            confidence: self.confidence,
+            file: path.to_string(),
+            line,
+            message,
+            remediation: self.remediation.to_string(),
+            authority: self.authority.to_string(),
+            origin: Origin::Rule,
+        }
+    }
 }
 
 /// A furet rule: a pure function from file content to findings,
@@ -29,13 +48,9 @@ pub trait Rule: Sync {
     fn meta(&self) -> &RuleMeta;
     /// Whether the rule applies to a (repo-relative) path.
     fn applies(&self, path: &str) -> bool;
-    /// Run the rule against one file's content.
-    fn check(&self, path: &str, content: &str) -> Vec<Finding>;
-    /// Run the rule with the loaded policy (e.g. `[environments]`).
-    /// Defaults to the pure `check`.
-    fn check_with(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
-        self.check(path, content)
-    }
+    /// Run the rule against one file's content with the loaded policy
+    /// (only `wf/env-mismatch` reads it, for `[environments]`).
+    fn check(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding>;
     /// Whether findings are file-level (issue #105): such rules are
     /// exempt from the diff-mode added-lines filter and anchor at line 1.
     /// Only mechanical hygiene rules are file-level today.

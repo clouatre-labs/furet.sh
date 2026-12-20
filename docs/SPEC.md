@@ -172,7 +172,7 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 ### 8.4 Degradation
 
 - No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`. Supported mode, not an error.
-- Decision call fails or times out (10 s hard limit) → same as no-key mode with a warning line. No retries, no fallback chain.
+- Decision call fails or times out (10 s hard limit), or returns a malformed answer (a `needs_human` probability that is not a number in [0, 1], or an unknown per-finding choice) → same as no-key mode with a warning line. No retries, no fallback chain.
 - Cloudflare is the only Layer 1 provider at launch; the client is ~200 LOC, so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
 
 ## 9. CLI reference
@@ -290,7 +290,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **Release engineering** | crates.io `0.1.0`–`0.4.6` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`, prebuilt binaries), aptu repo archival | `furet-cli` `0.4.6` live on crates.io and Homebrew | **Done** |
 | **Deferred — remaining release engineering** | Docs page | post-0.4.6 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
 | **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `--name-status -z` records and unified `@@` ranges via `furet_cli::diff` | findings triaged as bugs, not gates | Explicitly deferred |
-| **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched; no public API fields (a Report struct field breaks exhaustive construction, see PRs #93/#94) | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
+| **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
 ## 15. Risks and mitigations
 
