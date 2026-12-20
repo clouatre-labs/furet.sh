@@ -111,7 +111,7 @@ Each file is one JSON envelope named after its case:
 - `findings` — the Layer 0 findings the answers were recorded against,
   each `{rule_id, severity, confidence, file, line, message}`.
 - `answers` — the exact `result.answers` shape consumed by
-  `decision::parse_answers` (the four core questions plus
+  `decision::parse_answers` (`needs_human` plus
   `finding_<i>` per-finding choices).
 - `expected` — either `{verdict, post_gate}` (verdict is
   `approve`/`request_changes`/`needs_human`; `post_gate` lists the
