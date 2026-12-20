@@ -16,9 +16,9 @@ fn is_workflow(path: &str) -> bool {
     p.starts_with(".github/workflows/") && (p.ends_with(".yml") || p.ends_with(".yaml"))
 }
 
-/// 1-based line number reported for a match starting at `offset`.
+/// 1-based line number of the line containing `offset` (issue #186).
 fn line_at(content: &str, offset: usize) -> u32 {
-    content[..offset].lines().count() as u32 + 1
+    content[..offset].matches('\n').count() as u32 + 1
 }
 
 /// Flag `gh pr` / `gh api` usage without a least-privilege permissions block.
@@ -166,7 +166,7 @@ impl Rule for PullRequestTarget {
 pub struct CronWindow;
 
 static CRON_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?im)^\s*(?:-\s*)?cron:\s*['\"]?([^'\"\n]+)['\"]?"#).expect("valid regex")
+    Regex::new(r#"(?im)^[ \t]*(?:-\s*)?cron:\s*['\"]?([^'\"\n]+)['\"]?"#).expect("valid regex")
 });
 
 fn field_is_restricted(field: &str) -> bool {
@@ -324,5 +324,34 @@ mod cron_tests {
         assert!(msg.contains("OR semantics"), "message: {msg}");
         assert!(msg.contains("either matches"), "message: {msg}");
         assert!(!msg.contains("AND semantics"), "message: {msg}");
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn mid_line_match_reports_its_own_line() {
+        // Arrange: the untrusted checkout ref starts mid-line on line 8.
+        let rule = PullRequestTarget;
+        let content = "on:\n  pull_request_target:\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: refs/pull/1/head\n      - run: make test\n";
+        // Act
+        let findings = rule.check(".github/workflows/w.yml", content, &Policy::default());
+        // Assert: line 8, not the line after.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 8);
+    }
+
+    #[test]
+    fn cron_after_blank_line_reports_the_cron_line() {
+        // Arrange: a blank line precedes the cron entry on line 4.
+        let rule = CronWindow;
+        let content = "on:\n  schedule:\n\n    - cron: '0 0 1 * 1'\n";
+        // Act
+        let findings = rule.check(".github/workflows/w.yml", content, &Policy::default());
+        // Assert: the cron line, not the blank line above it.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
     }
 }
