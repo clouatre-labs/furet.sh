@@ -157,11 +157,13 @@ pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
     // Layer 1: one Clef 2 call; missing keys or a failed call degrade to
     // Layer 0 only (SPEC §8.4). Never fatal, no retries. Skipped entirely
     // when acceptance tracking left no findings to decide on.
-    let layer: DecisionLayer = if args.no_model || findings.is_empty() {
-        DecisionLayer::Skipped
+    let layer: DecisionLayer = if args.no_model {
+        DecisionLayer::Skipped("--no-model")
+    } else if findings.is_empty() {
+        DecisionLayer::Skipped("no findings")
     } else {
         match decision::credentials() {
-            None => DecisionLayer::Skipped,
+            None => DecisionLayer::Skipped("no key"),
             Some(creds) => {
                 let state = decision::build_state(&files, &findings, risk_area);
                 let questions = decision::build_questions(&findings);

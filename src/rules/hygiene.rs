@@ -38,7 +38,7 @@ impl Rule for OversizeFile {
             confidence: Confidence::Certain,
             description: "File exceeds the oversize line threshold",
             authority: "https://furet.sh/rules/hygiene/oversize-file",
-            remediation: "split the file or suppress with an inline ignore once reviewed",
+            remediation: "split the file, or record it in furet-suppress.toml once reviewed",
         };
         &META
     }

@@ -111,6 +111,50 @@ fn scan_exit_code_one_when_fail_on_severity_present() {
 }
 
 #[test]
+fn review_header_names_the_reason_layer1_was_skipped() {
+    // Arrange: a branch with a finding; credentials present so only the
+    // flag explains the skip.
+    let dir = git_repo_with_branch_secret();
+    // Act
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model"])
+        .env("CLOUDFLARE_API_TOKEN", "t")
+        .env("CLOUDFLARE_ACCOUNT_ID", "a")
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("decision layer: skipped (--no-model)"),
+        "stdout: {stdout}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_header_says_no_findings_when_nothing_to_decide() {
+    // Arrange: no change against the base, credentials present.
+    let dir = git_repo_with_branch_secret();
+    // Act
+    let out = bin()
+        .args(["review", "--base", "feat"])
+        .env("CLOUDFLARE_API_TOKEN", "t")
+        .env("CLOUDFLARE_ACCOUNT_ID", "a")
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: no network call is attempted and the reason is stated.
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("decision layer: skipped (no findings)"),
+        "stdout: {stdout}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn review_base_alone_diffs_base_dot_dot_dot_head() {
     // Arrange: repo on `feat` with a committed secret; working tree clean.
     let dir = git_repo_with_branch_secret();
