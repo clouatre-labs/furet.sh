@@ -123,7 +123,7 @@ jobs:
           fetch-depth: 0
       - name: furet review
         env:
-          VERSION: 0.4.6
+          VERSION: 0.5.0
           BASE: origin/${{ github.base_ref }}
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
