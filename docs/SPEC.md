@@ -1,10 +1,10 @@
 # Furet — Product Specification
 
-**Version:** 0.4.4
-**Status:** Active (v0.4.4)
+**Version:** 0.4.5
+**Status:** Active (v0.4.5)
 **Domain:** furet.sh
 **License:** Apache-2.0
-**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.4.4`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
+**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.4.5`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
 **Predecessors:** `aptu`, `aptu-github-app` (archived on Furet's first stable release)
 
 ---
@@ -285,8 +285,8 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M1 — Layer 0 launch rules** | `workflow`, `parsing`, `numeric`, `secrets` families; fixture corpus incl. aptu blockers | Layer 0 fixture gate green; zero false positives on negative fixtures | **Done** |
 | **M2 — Decision layer** | `decision.rs`, `furet.toml` policy, verdict/gate wiring | Keyed eval runs; degradation verified | **Done** |
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
-| **Release engineering** | crates.io `0.1.0`–`0.4.4` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`, prebuilt binaries), aptu repo archival | `furet-cli` `0.4.4` live on crates.io and Homebrew | **Done** |
-| **Deferred — remaining release engineering** | Docs page | post-0.4.4 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
+| **Release engineering** | crates.io `0.1.0`–`0.4.5` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`, prebuilt binaries), aptu repo archival | `furet-cli` `0.4.5` live on crates.io and Homebrew | **Done** |
+| **Deferred — remaining release engineering** | Docs page | post-0.4.5 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
 | **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `--name-status -z` records and unified `@@` ranges via `furet_cli::diff` | findings triaged as bugs, not gates | Explicitly deferred |
 | **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched; no public API fields (a Report struct field breaks exhaustive construction, see PRs #93/#94) | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
