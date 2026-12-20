@@ -98,7 +98,15 @@ pub fn changed_files(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Ve
             String::from_utf8_lossy(&status_out.stderr).trim()
         ));
     }
-    let paths = parse_name_status(&String::from_utf8_lossy(&status_out.stdout))?;
+    // Strict decode: a lossy U+FFFD path would never resolve to content,
+    // so the file would be reviewed as empty and silently pass (#167).
+    // File content stays lossy; only the path list must round-trip.
+    let status = String::from_utf8(status_out.stdout).map_err(|_| {
+        anyhow!(
+            "git diff names a changed path that is not valid UTF-8; furet cannot review it (rename the file to a UTF-8 name)"
+        )
+    })?;
+    let paths = parse_name_status(&status)?;
 
     // Hunks and added lines come from the unified diff (used by rules and
     // the decision layer); same explicit prefixes, so the `+++ b/` parse
@@ -316,7 +324,12 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
     let mut current: Option<ChangedFile> = None;
     let mut in_hunk = false;
     for line in diff.lines() {
-        if line.starts_with("+++ ") {
+        // Hunk bodies only hold ' ', '+', '-' or '\' lines, so a `diff `
+        // line is the unambiguous file boundary; `+++ ` is a header only
+        // outside a hunk, since an added `++ x` line reads `+++ x` (#167).
+        if line.starts_with("diff ") {
+            in_hunk = false;
+        } else if !in_hunk && line.starts_with("+++ ") {
             if let Some(prev) = current.take() {
                 files.push(prev);
             }
@@ -360,9 +373,10 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
 
 /// Load the full content of a changed file for rule checking.
 /// The working tree reads from disk; the staged target reads the index
-/// content via `git show :path` (issue #99) so a staged change hidden by
-/// a later unstaged edit is still reviewed; a range target reads the
-/// file at the reference commit via `git show`.
+/// content via `git show :0:path` (issue #99) so a staged change hidden
+/// by a later unstaged edit is still reviewed, and the explicit stage
+/// keeps a path like `1:foo.py` from naming stage 1 of `foo.py` (#167);
+/// a range target reads the file at the reference commit via `git show`.
 pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option<String> {
     match target {
         // Lossy decode so files containing NUL bytes are still read as
@@ -375,7 +389,7 @@ pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option
                 .arg("-C")
                 .arg(repo_root)
                 .arg("show")
-                .arg(format!(":{path}"))
+                .arg(format!(":0:{path}"))
                 .output()
                 .ok()?;
             if !output.status.success() {
@@ -576,6 +590,54 @@ rename to src/new.rs\n\
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "src/new.rs");
         assert_eq!(files[0].hunks[0].added_lines, vec!["let n = 1;"]);
+    }
+
+    #[test]
+    fn parse_unified_diff_ignores_plus_header_shaped_lines_inside_a_hunk() {
+        // Arrange: added content lines `++ /dev/null` and `++ b/other.py`
+        // render as `+++ ...` inside hunk 1; hunk 2 must stay on app.py.
+        let diff = "diff --git a/app.py b/app.py\n\
+--- a/app.py\n\
++++ b/app.py\n\
+@@ -2 +2,2 @@\n\
+-x = 1\n\
++++ /dev/null\n\
++++ b/other.py\n\
+@@ -12 +13 @@\n\
+-y = 2\n\
++api_key = 1\n";
+        // Act
+        let files = parse_unified_diff(diff);
+        // Assert: one file, both hunks, crafted lines kept as content.
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "app.py");
+        assert_eq!(files[0].hunks.len(), 2);
+        assert_eq!(
+            files[0].hunks[0].added_lines,
+            vec!["++ /dev/null", "++ b/other.py"]
+        );
+        assert_eq!(files[0].hunks[1].added_lines, vec!["api_key = 1"]);
+    }
+
+    #[test]
+    fn parse_unified_diff_diff_line_ends_hunk_before_next_header() {
+        // Arrange: a hunk ends with an added line, then the next file's
+        // headers follow; the `diff ` line must re-enable header parsing.
+        let diff = "diff --git a/a.py b/a.py\n\
++++ b/a.py\n\
+@@ -1 +1 @@\n\
++a = 1\n\
+diff --git a/b.py b/b.py\n\
+--- a/b.py\n\
++++ b/b.py\n\
+@@ -1 +1 @@\n\
++b = 2\n";
+        // Act
+        let files = parse_unified_diff(diff);
+        // Assert
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, vec!["a.py", "b.py"]);
+        assert_eq!(files[1].hunks[0].added_lines, vec!["b = 2"]);
     }
 }
 
