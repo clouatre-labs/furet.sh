@@ -1180,3 +1180,67 @@ fn review_staged_unloadable_gitlink_stays_non_fatal() {
     assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Repo with a staged workflow deploying to `staging`, at the root and
+/// under `sub/`, and a `production`-only inventory written to `file`.
+fn env_mismatch_repo(file: &str) -> PathBuf {
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join(file),
+        "[environments]\nprotected = [\"production\"]\n",
+    )
+    .unwrap();
+    for wf in [".github/workflows", "sub/.github/workflows"] {
+        fs::create_dir_all(dir.join(wf)).unwrap();
+        let content = "jobs:\n  deploy:\n    environment: staging\n";
+        fs::write(dir.join(wf).join("deploy.yml"), content).unwrap();
+    }
+    assert!(run_git(&dir, &["add", "-A"]));
+    dir
+}
+
+#[test]
+fn policy_file_supplies_environments_to_review_and_scan() {
+    // Arrange: inventory only in other.toml, or only in the repo-root furet.toml.
+    let explicit = env_mismatch_repo("other.toml");
+    let root = env_mismatch_repo("furet.toml");
+    // Act: `review --policy other.toml`, and `scan sub` (issue #172).
+    let review = bin()
+        .args(["review", "--staged", "--no-model", "--policy", "other.toml"])
+        .current_dir(&explicit)
+        .output()
+        .expect("run furet review");
+    let scan = bin()
+        .args(["scan", "sub"])
+        .current_dir(&root)
+        .output()
+        .expect("run furet scan");
+    // Assert: each run takes policy and inventory from the same file.
+    for out in [review, scan] {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "stdout: {stdout}");
+        assert!(stdout.contains("wf/env-mismatch"), "stdout: {stdout}");
+    }
+    let _ = fs::remove_dir_all(&explicit);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn invalid_environments_table_exits_two() {
+    // Arrange: a wrong type and a typo, each of which used to disable the rule.
+    let dir = fresh_git_repo();
+    for bad in ["protected = \"production\"", "protectd = [\"production\"]"] {
+        fs::write(dir.join("bad.toml"), format!("[environments]\n{bad}\n")).unwrap();
+        // Act
+        let out = bin()
+            .args(["policy", "validate", "--policy", "bad.toml"])
+            .current_dir(&dir)
+            .output()
+            .expect("run furet policy validate");
+        // Assert: a policy error (exit 2) that points at the bad key.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+        assert!(stderr.contains("line 2"), "stderr: {stderr}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

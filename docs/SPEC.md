@@ -91,7 +91,7 @@ src/
 ├── diff.rs          # git plumbing: unified diff parsing
 ├── findings.rs      # Finding type, severity, confidence
 ├── rules/           # Layer 0: one module per rule family
-│   ├── mod.rs       # registry and RuleContext ([environments] in furet.toml)
+│   ├── mod.rs       # registry; rules read [environments] from the loaded Policy
 │   ├── hygiene.rs   # size, generated files
 │   ├── secrets.rs   # secret and token patterns
 │   ├── workflow.rs  # permissions, env, cron
@@ -240,7 +240,9 @@ Zero configuration for the default experience. Optional files:
   protected = ["production", "staging"]
   ```
 
-  Missing, empty, or unparsable `[environments]` is a no-op (never an error).
+  It is read from the same file as the policy table (`--policy` or repo-root
+  `furet.toml`). Missing or empty `[environments]` is a no-op; a wrong type or
+  unknown key is a policy error (exit 2).
   This table replaces the former standalone `.furet/environments.toml` file
   (breaking change in 0.4.2; migrate by moving `protected = [...]` under
   `[environments]` in `furet.toml`).

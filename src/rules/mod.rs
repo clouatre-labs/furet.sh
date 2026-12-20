@@ -10,9 +10,7 @@ pub mod secrets;
 pub mod workflow;
 
 use crate::findings::Finding;
-use serde::Deserialize;
-use std::fs;
-use std::path::Path;
+use crate::policy::Policy;
 
 /// Static metadata for a rule, surfaced by `furet rules list`.
 #[derive(Debug, Clone)]
@@ -25,36 +23,6 @@ pub struct RuleMeta {
     pub authority: &'static str,
 }
 
-/// Per-run context threaded to rules that need repo-level configuration.
-#[derive(Debug, Clone, Default)]
-pub struct RuleContext {
-    /// Protected environment names from `[environments]` in `furet.toml`.
-    pub protected_environments: Vec<String>,
-}
-
-/// Load a rule context from a repo root. A missing or unparsable
-/// `furet.toml` is a no-op (empty context), never an error.
-pub fn load_context(root: &Path) -> RuleContext {
-    let path = root.join("furet.toml");
-    let Ok(content) = fs::read_to_string(path) else {
-        return RuleContext::default();
-    };
-    #[derive(Deserialize, Default)]
-    struct Config {
-        #[serde(default)]
-        environments: Inventory,
-    }
-    #[derive(Deserialize, Default)]
-    struct Inventory {
-        #[serde(default)]
-        protected: Vec<String>,
-    }
-    let config: Config = toml::from_str(&content).unwrap_or(Config::default());
-    RuleContext {
-        protected_environments: config.environments.protected,
-    }
-}
-
 /// A furet rule: a pure function from file content to findings,
 /// with a path applicability predicate.
 pub trait Rule: Sync {
@@ -63,8 +31,9 @@ pub trait Rule: Sync {
     fn applies(&self, path: &str) -> bool;
     /// Run the rule against one file's content.
     fn check(&self, path: &str, content: &str) -> Vec<Finding>;
-    /// Run the rule with per-run context. Defaults to the pure `check`.
-    fn check_with(&self, path: &str, content: &str, _ctx: &RuleContext) -> Vec<Finding> {
+    /// Run the rule with the loaded policy (e.g. `[environments]`).
+    /// Defaults to the pure `check`.
+    fn check_with(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         self.check(path, content)
     }
     /// Whether findings are file-level (issue #105): such rules are

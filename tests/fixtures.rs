@@ -16,7 +16,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use furet_cli::rules::{RuleContext, registry};
+use furet_cli::policy::{Policy, parse_toml};
+use furet_cli::rules::registry;
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
 struct Expected {
@@ -66,28 +67,16 @@ fn every_fixture_dir_matches_expected_findings() {
             .find(|r| r.meta().id == rule_id)
             .unwrap_or_else(|| panic!("rule {rule_id} not registered"));
 
-        // Per-dir context: a furet.toml fixture with an [environments]
+        // Per-dir policy: a furet.toml fixture with an [environments]
         // table supplies the inventory the rule checks against; otherwise
-        // the context is empty (the pure-check default path).
-        let ctx = match fs::read_to_string(dir.join("furet.toml")) {
-            Ok(toml_src) => {
-                #[derive(serde::Deserialize)]
-                struct Config {
-                    #[serde(default)]
-                    environments: Inventory,
-                }
-                #[derive(serde::Deserialize, Default)]
-                struct Inventory {
-                    #[serde(default)]
-                    protected: Vec<String>,
-                }
-                let config: Config = toml::from_str(&toml_src)
-                    .unwrap_or_else(|e| panic!("{rule_id}: parse furet.toml: {e}"));
-                RuleContext {
-                    protected_environments: config.environments.protected,
-                }
+        // the built-in defaults apply (empty inventory, pure-check path).
+        let policy = match fs::read_to_string(dir.join("furet.toml")) {
+            Ok(src) => {
+                parse_toml(&src, rule_id.clone())
+                    .unwrap_or_else(|e| panic!("{rule_id}: parse furet.toml: {e}"))
+                    .0
             }
-            Err(_) => RuleContext::default(),
+            Err(_) => Policy::default(),
         };
 
         let expected = serde_json::from_str::<Expected>(
@@ -122,7 +111,7 @@ fn every_fixture_dir_matches_expected_findings() {
                 .expect("utf8 file name")
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
-            for _ in rule.check_with(&name, &content, &ctx) {
+            for _ in rule.check_with(&name, &content, &policy) {
                 actual.push(name.clone());
             }
         }

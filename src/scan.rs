@@ -30,7 +30,7 @@ pub struct ScanOptions {
 /// Run the scan and return the exit code (0 clean, 1 findings at/above
 /// `fail_on`; errors propagate as usage/env errors).
 pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
-    let findings = scan_tree(&opts.root, &opts.excludes)?;
+    let findings = scan_tree(&opts.root, &opts.excludes, policy)?;
     // Issue #156: only a whole-tree scan sees every finding, so only it can
     // tell which acceptances are stale. Report only; never filter or gate.
     if let Some(root) = &opts.suppress_root {
@@ -68,13 +68,12 @@ fn emit(report: &Report, output: OutputFormat) -> anyhow::Result<()> {
 /// git repository the file list comes from `git ls-files` (issue #102),
 /// so `.gitignore`d paths are skipped and untracked-but-not-ignored files
 /// are still scanned; outside a repo it falls back to a plain walk.
-fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
+fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Result<Vec<Finding>> {
     if !root.is_dir() {
         anyhow::bail!("scan path is not a directory: {}", root.display());
     }
     let mut findings = Vec::new();
     let rules = registry();
-    let ctx = crate::rules::load_context(root);
     if let Some(files) = ls_files(root) {
         for rel in files {
             let name = rel
@@ -98,12 +97,12 @@ fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
             };
             for rule in rules.iter() {
                 if rule.applies(&rel_str) {
-                    findings.extend(rule.check_with(&rel_str, &content, &ctx));
+                    findings.extend(rule.check_with(&rel_str, &content, policy));
                 }
             }
         }
     } else {
-        walk(root, root, excludes, &rules, &ctx, &mut findings)?;
+        walk(root, root, excludes, &rules, policy, &mut findings)?;
     }
     findings.sort_by(|a, b| (&a.file, a.line, &a.rule_id).cmp(&(&b.file, b.line, &b.rule_id)));
     Ok(findings)
@@ -144,7 +143,7 @@ fn walk(
     dir: &Path,
     excludes: &[String],
     rules: &[Box<dyn crate::rules::Rule>],
-    ctx: &crate::rules::RuleContext,
+    policy: &Policy,
     findings: &mut Vec<Finding>,
 ) -> anyhow::Result<()> {
     let mut entries: Vec<(PathBuf, bool)> = fs::read_dir(dir)
@@ -173,7 +172,7 @@ fn walk(
             if SKIPPED_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            walk(root, &entry, excludes, rules, ctx, findings)?;
+            walk(root, &entry, excludes, rules, policy, findings)?;
         } else {
             let rel = entry
                 .strip_prefix(root)
@@ -190,7 +189,7 @@ fn walk(
             };
             for rule in rules {
                 if rule.applies(&rel) {
-                    findings.extend(rule.check_with(&rel, &content, ctx));
+                    findings.extend(rule.check_with(&rel, &content, policy));
                 }
             }
         }
