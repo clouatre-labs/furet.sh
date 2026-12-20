@@ -148,7 +148,7 @@ Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in
 
 `risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
-State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
+State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns plus whole PEM private-key blocks (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
 
 ### 8.3 Policy table (furet.toml, versioned)
 
@@ -267,7 +267,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 
 - Layer 0 is local-only by construction: no network code in `rules/`, `diff.rs`, or `report.rs`; enforced by the offline test suite.
 - Layer 1 sends the diff to Cloudflare Workers AI under zero data retention. The report header states which layer saw what.
-- Secret redaction on diff assembly, byte caps before any send.
+- Secret redaction on diff assembly, byte caps before any send. Redaction is best-effort (Layer 0 patterns plus PEM private-key blocks), not a privacy boundary: secrets the patterns miss (JSON-embedded, unquoted YAML, `.env` values) pass verbatim; use `--no-model` for sensitive repos.
 - Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories licenses` in CI (deny.toml), self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
 
 ## 13. Evaluation and quality gates
