@@ -17,13 +17,14 @@ use std::path::PathBuf;
 /// Arguments for the `review` subcommand.
 #[derive(Debug, Args)]
 pub(crate) struct ReviewArgs {
-    /// Optional ref to review; defaults to the working tree.
+    /// Ref to review against --base (diffs BASE...REFERENCE); requires --base.
+    #[arg(requires = "base")]
     pub(crate) reference: Option<String>,
     /// Base ref to diff against; alone, diffs base...HEAD (PR-style).
     #[arg(long)]
     pub(crate) base: Option<String>,
-    /// Review staged changes instead of the working tree.
-    #[arg(long, default_value_t = false)]
+    /// Review staged changes instead of the working tree; conflicts with --base and REFERENCE.
+    #[arg(long, default_value_t = false, conflicts_with_all = ["base", "reference"])]
     pub(crate) staged: bool,
     /// Lowest severity that fails the run (overrides policy.fail_on).
     #[arg(long, value_enum)]
