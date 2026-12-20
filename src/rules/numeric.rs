@@ -4,7 +4,8 @@
 //! Numeric sanity rules: percent/bps bounds and order-of-magnitude smells.
 
 use super::{Rule, RuleMeta};
-use crate::findings::{Confidence, Finding, Origin, Severity};
+use crate::findings::{Confidence, Finding, Severity};
+use crate::policy::Policy;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -13,21 +14,6 @@ fn applies_numeric(path: &str) -> bool {
     [".rs", ".ts", ".js", ".sol"]
         .iter()
         .any(|ext| path.ends_with(ext))
-}
-
-fn finding(meta: &RuleMeta, path: &str, line: u32, message: String) -> Finding {
-    Finding {
-        rule_id: meta.id.to_string(),
-        severity: meta.severity,
-        confidence: meta.confidence,
-        file: path.to_string(),
-        line,
-        message,
-        remediation: "check the units and bounds of the constant; see the linked authority"
-            .to_string(),
-        authority: meta.authority.to_string(),
-        origin: Origin::Rule,
-    }
 }
 
 /// `identifier = 12345` style assignments (also `:=` and Go `:=`). The
@@ -80,6 +66,7 @@ impl Rule for PercentBounds {
             confidence: Confidence::Certain,
             description: "Percent/bps/rate value outside its valid bounds",
             authority: "https://furet.sh/rules/num/percent-bounds",
+            remediation: "check the units and bounds of the constant; see the linked authority",
         };
         &META
     }
@@ -88,7 +75,7 @@ impl Rule for PercentBounds {
         applies_numeric(path)
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (i, line) in content.lines().enumerate() {
             for cap in ASSIGNMENT.captures_iter(line) {
@@ -120,8 +107,7 @@ impl Rule for PercentBounds {
                     None
                 };
                 if let Some(msg) = problem {
-                    findings.push(finding(
-                        self.meta(),
+                    findings.push(self.meta().finding(
                         path,
                         (i + 1) as u32,
                         format!("percent/bps variable `{id}` out of bounds: {msg}"),
@@ -144,6 +130,7 @@ impl Rule for ConstantOrderOfMagnitude {
             confidence: Confidence::Medium,
             description: "Integer literal near wei/decimals context has a suspicious magnitude",
             authority: "https://furet.sh/rules/num/constant-order-of-magnitude",
+            remediation: "check the units and bounds of the constant; see the linked authority",
         };
         &META
     }
@@ -152,7 +139,7 @@ impl Rule for ConstantOrderOfMagnitude {
         applies_numeric(path)
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let lines: Vec<&str> = content.lines().collect();
         let mut findings = Vec::new();
         for (i, line) in lines.iter().enumerate() {
@@ -210,9 +197,7 @@ impl Rule for ConstantOrderOfMagnitude {
                     continue;
                 };
                 if value <= BAND_LOW || value >= BAND_HIGH {
-                    findings.push(finding(
-                        self.meta(),
-                        path,
+                    findings.push(self.meta().finding(path,
                         (i + 1) as u32,
                         format!(
                             "integer literal {value} near a wei/decimals context falls outside the plausible band (10^8 to 10^21); advisory only — verify the order of magnitude"
@@ -234,7 +219,7 @@ mod tests {
         // Arrange: wei-floor literal next to a decimals declaration.
         let content = "uint8 public decimals = 18;\nuint256 public gasFloor = 5000000;\n";
         // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert_eq!(findings.len(), 1);
     }
@@ -244,7 +229,7 @@ mod tests {
         // Arrange: 1e35-scale literal near token context.
         let content = "uint8 public decimals = 18;\nuint256 public huge = 100000000000000000000000000000000000;\n";
         // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert_eq!(findings.len(), 1);
     }
@@ -255,7 +240,7 @@ mod tests {
         let content =
             "uint256 public totalSupply = 100000000000000000;\nuint8 public decimals = 18;\n";
         // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert!(findings.is_empty());
     }
@@ -266,7 +251,7 @@ mod tests {
         // magnitude claim; the sub-5-digit guard must skip it.
         let content = "uint8 public decimals = 18;\nuint256 public small = 42;\n";
         // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert!(findings.is_empty());
     }
@@ -276,7 +261,7 @@ mod tests {
         // Arrange: literal far beyond u128 range is skipped, not flagged.
         let content = "uint8 public decimals = 18;\nuint256 public x = 99999999999999999999999999999999999999999999999999999999999999999999999999999999;\n";
         // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content);
+        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert!(findings.is_empty());
     }

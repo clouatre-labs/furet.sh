@@ -111,7 +111,7 @@ fn every_fixture_dir_matches_expected_findings() {
                 .expect("utf8 file name")
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
-            for _ in rule.check_with(&name, &content, &policy) {
+            for _ in rule.check(&name, &content, &policy) {
                 actual.push(name.clone());
             }
         }

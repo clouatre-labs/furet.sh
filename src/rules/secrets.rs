@@ -4,7 +4,8 @@
 //! Hardcoded-secret detection, ported from aptu's security pattern list.
 
 use super::{Rule, RuleMeta};
-use crate::findings::{Confidence, Finding, Origin, Severity};
+use crate::findings::{Confidence, Finding, Severity};
+use crate::policy::Policy;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -74,6 +75,7 @@ impl Rule for HardcodedSecret {
             confidence: Confidence::High,
             description: "Hardcoded credential (API key, password, or token) detected",
             authority: "https://cwe.mitre.org/data/definitions/798.html",
+            remediation: "move the credential to an environment variable or secrets manager and rotate the exposed value",
         };
         &META
     }
@@ -88,28 +90,22 @@ impl Rule for HardcodedSecret {
             .all(|c| c != "tests" && c != "fixtures")
     }
 
-    fn check(&self, path: &str, content: &str) -> Vec<Finding> {
+    fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (i, line) in content.lines().enumerate() {
             for re in PATTERNS.iter() {
                 if let Some(cap) = re.captures(line) {
                     // The secret is the last capture group of each pattern.
                     let secret = cap.get(cap.len() - 1).expect("capture group exists");
-                    findings.push(Finding {
-                        rule_id: self.meta().id.to_string(),
-                        severity: self.meta().severity,
-                        confidence: self.meta().confidence,
-                        file: path.to_string(),
-                        line: (i + 1) as u32,
-                        message: format!(
+                    findings.push(self.meta().finding(
+                        path,
+                        (i + 1) as u32,
+                        format!(
                             "hardcoded credential detected (matches pattern `{}`); value redacted: {}",
                             self.meta().id,
                             redact(secret.as_str()),
                         ),
-                        remediation: "move the credential to an environment variable or secrets manager and rotate the exposed value".to_string(),
-                        authority: self.meta().authority.to_string(),
-                        origin: Origin::Rule,
-                    });
+                    ));
                     break;
                 }
             }

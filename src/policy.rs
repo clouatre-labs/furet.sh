@@ -20,16 +20,6 @@ pub enum Verdict {
     NeedsHuman,
 }
 
-impl Verdict {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Verdict::Approve => "approve",
-            Verdict::RequestChanges => "request_changes",
-            Verdict::NeedsHuman => "needs_human",
-        }
-    }
-}
-
 impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -233,18 +223,8 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
 }
 
 impl Policy {
-    /// Merge Layer 0 findings with deterministic `risk_area` and optional Layer 1 answers.
-    /// See [`Policy::apply_gate_with_outcome`] for the merge rules.
-    pub fn apply_gate(
-        &self,
-        findings: &mut Vec<Finding>,
-        risk_area: RiskArea,
-        answers: Option<&DecisionAnswers>,
-    ) -> Verdict {
-        self.apply_gate_with_outcome(findings, risk_area, answers).0
-    }
-
-    /// Same merge as [`Policy::apply_gate`], plus the number of rejected
+    /// Merge Layer 0 findings with deterministic `risk_area` and optional
+    /// Layer 1 answers. Returns the verdict and the number of rejected
     /// `drop` decisions (drops aimed at `Severity::Issue` findings, which
     /// the severity floor keeps — issue #101). The caller surfaces the
     /// count in the report so a rejected drop is never invisible.
@@ -261,7 +241,7 @@ impl Policy {
     ///
     /// When `answers` is `None` (decision layer skipped or failed) every
     /// finding is kept; drops never happen without a decision layer.
-    pub fn apply_gate_with_outcome(
+    pub fn apply_gate(
         &self,
         findings: &mut Vec<Finding>,
         risk_area: RiskArea,
@@ -313,21 +293,16 @@ impl Policy {
         }
         Verdict::Approve
     }
+}
 
-    /// The `Decision:` summary line for the report (SPEC §9 report format).
-    pub fn decision_line(
-        &self,
-        risk_area: RiskArea,
-        answers: &DecisionAnswers,
-        verdict: Verdict,
-    ) -> String {
-        format!(
-            "Decision: risk_area={} · needs_human={:.2} → verdict: {}",
-            risk_area.as_str(),
-            answers.needs_human,
-            verdict,
-        )
-    }
+/// The `Decision:` summary line for the report (SPEC §9 report format).
+pub fn decision_line(risk_area: RiskArea, answers: &DecisionAnswers, verdict: Verdict) -> String {
+    format!(
+        "Decision: risk_area={} · needs_human={:.2} → verdict: {}",
+        risk_area.as_str(),
+        answers.needs_human,
+        verdict,
+    )
 }
 
 #[cfg(test)]
@@ -440,7 +415,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.80);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
             Verdict::NeedsHuman
         );
     }
@@ -451,7 +426,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.50);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
             Verdict::Approve
         );
     }
@@ -462,7 +437,9 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.10);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Money, Some(&a)),
+            policy
+                .apply_gate(&mut findings, RiskArea::Money, Some(&a))
+                .0,
             Verdict::RequestChanges
         );
     }
@@ -473,7 +450,9 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let a = answers(0.10);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Money, Some(&a)),
+            policy
+                .apply_gate(&mut findings, RiskArea::Money, Some(&a))
+                .0,
             Verdict::Approve
         );
     }
@@ -483,12 +462,12 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let policy = Policy::default();
         let mut warning = vec![finding(Severity::Warning)];
         assert_eq!(
-            policy.apply_gate(&mut warning, RiskArea::Money, None),
+            policy.apply_gate(&mut warning, RiskArea::Money, None).0,
             Verdict::RequestChanges
         );
         let mut safe = vec![finding(Severity::Warning)];
         assert_eq!(
-            policy.apply_gate(&mut safe, RiskArea::None, None),
+            policy.apply_gate(&mut safe, RiskArea::None, None).0,
             Verdict::Approve
         );
         assert_eq!(safe[0].severity, Severity::Warning);
@@ -514,7 +493,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
             &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
         );
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)),
+            policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
             Verdict::Approve
         );
         assert!(findings.is_empty());
@@ -530,8 +509,7 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
             &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
         );
         // Act
-        let (verdict, rejected) =
-            policy.apply_gate_with_outcome(&mut findings, RiskArea::None, Some(&a));
+        let (verdict, rejected) = policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
         // Assert: the Issue finding survives the drop (severity floor); the
         // info finding is still dropped and the override is recorded.
         assert_eq!(findings.len(), 1);
@@ -588,7 +566,9 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         let mut findings = vec![finding(Severity::Warning)];
         let a = with_decisions(answers(0.0), &[crate::decision::Choice::Drop]);
         assert_eq!(
-            policy.apply_gate(&mut findings, RiskArea::Money, Some(&a)),
+            policy
+                .apply_gate(&mut findings, RiskArea::Money, Some(&a))
+                .0,
             Verdict::Approve
         );
         assert!(findings.is_empty());
@@ -612,14 +592,18 @@ data = { verdict = "request_changes", min_severity = "suggestion" }
         let mut ci_findings = vec![finding(Severity::Warning)];
         let ci_answers = answers(0.0);
         assert_eq!(
-            policy.apply_gate(&mut ci_findings, RiskArea::Ci, Some(&ci_answers)),
+            policy
+                .apply_gate(&mut ci_findings, RiskArea::Ci, Some(&ci_answers))
+                .0,
             Verdict::NeedsHuman
         );
 
         // Act & Assert: ci with Info (below Warning) falls through to Approve.
         let mut ci_info = vec![finding(Severity::Info)];
         assert_eq!(
-            policy.apply_gate(&mut ci_info, RiskArea::Ci, Some(&ci_answers)),
+            policy
+                .apply_gate(&mut ci_info, RiskArea::Ci, Some(&ci_answers))
+                .0,
             Verdict::Approve
         );
 
@@ -627,25 +611,19 @@ data = { verdict = "request_changes", min_severity = "suggestion" }
         let mut data_findings = vec![finding(Severity::Suggestion)];
         let data_answers = answers(0.0);
         assert_eq!(
-            policy.apply_gate(&mut data_findings, RiskArea::Data, Some(&data_answers)),
+            policy
+                .apply_gate(&mut data_findings, RiskArea::Data, Some(&data_answers))
+                .0,
             Verdict::RequestChanges
         );
     }
 
     #[test]
     fn decision_line_formats_risk_area_needs_human_and_verdict() {
-        let policy = Policy::default();
         let a = answers(0.42);
         assert_eq!(
-            policy.decision_line(RiskArea::Auth, &a, Verdict::RequestChanges),
+            decision_line(RiskArea::Auth, &a, Verdict::RequestChanges),
             "Decision: risk_area=auth · needs_human=0.42 → verdict: REQUEST_CHANGES"
         );
-    }
-
-    #[test]
-    fn verdict_as_str_matches_snake_case_serialization() {
-        assert_eq!(Verdict::Approve.as_str(), "approve");
-        assert_eq!(Verdict::RequestChanges.as_str(), "request_changes");
-        assert_eq!(Verdict::NeedsHuman.as_str(), "needs_human");
     }
 }

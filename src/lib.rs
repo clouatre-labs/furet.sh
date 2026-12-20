@@ -4,7 +4,8 @@
 //! furet — local-first deterministic code review CLI.
 //!
 //! Layer 0 runs deterministic rules over git diffs and file trees.
-//! Layer 1 (a single decision-model call) is intentionally out of scope for M0.
+//! Layer 1 optionally adds one decision-model call (Clef 2) whose typed
+//! keep/drop/escalate answers feed the policy gate.
 
 #[doc(hidden)]
 pub mod decision;

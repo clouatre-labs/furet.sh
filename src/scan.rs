@@ -97,7 +97,7 @@ fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Resul
             };
             for rule in rules.iter() {
                 if rule.applies(&rel_str) {
-                    findings.extend(rule.check_with(&rel_str, &content, policy));
+                    findings.extend(rule.check(&rel_str, &content, policy));
                 }
             }
         }
@@ -189,7 +189,7 @@ fn walk(
             };
             for rule in rules {
                 if rule.applies(&rel) {
-                    findings.extend(rule.check_with(&rel, &content, policy));
+                    findings.extend(rule.check(&rel, &content, policy));
                 }
             }
         }
