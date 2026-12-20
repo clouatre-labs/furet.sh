@@ -261,7 +261,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 - **Pre-commit:** `furet review --staged --fail-on issue`
 - **Pre-push:** the org `ci-local.sh` hook (clouatre-labs/dotfiles githooks/pre-push) runs `furet scan --fail-on issue .` when the caller stub sets `furet: true`, the same command as the golden CI job.
 - **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed.
-- **GitHub Action:** rejected (ADR-6): install the binary with a plain CI step — a checksum-pinned `curl` download from the GitHub Release, Homebrew (`clouatre-labs/tap/furet`), or `cargo install furet-cli` (compiles from source). `cargo binstall` works since 0.4.4 via the pinned `[package.metadata.binstall]` `pkg-url`, but does not verify our `.sha256` sidecars, so it is fine for interactive convenience only; `taiki-e/install-action` falls back to binstall without its own checksum check and is not recommended for CI gates.
+- **GitHub Action:** the root composite `action.yml` (#145, fixed in #160) downloads a pinned release tarball, verifies its `.sha256` sidecar, and runs `furet review --output sarif`; it is a thin wrapper over the plain CI step (ADR-6). Without it, install the binary with a plain CI step — a checksum-pinned `curl` download from the GitHub Release, Homebrew (`clouatre-labs/tap/furet`), or `cargo install furet-cli` (compiles from source). `cargo binstall` works since 0.4.4 via the pinned `[package.metadata.binstall]` `pkg-url`, but does not verify our `.sha256` sidecars, so it is fine for interactive convenience only; `taiki-e/install-action` falls back to binstall without its own checksum check and is not recommended for CI gates.
 
 ## 12. Security, privacy, supply chain
 
@@ -336,7 +336,7 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 ### ADR-6 — Rejected alternatives (accepted)
 
 **Context.** Several aptu-era surfaces were candidates; each fails KISS or the audit evidence.
-**Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices; a GitHub Action wrapper (an `action.yml` would be one more surface to version and secure; consumers install the binary with a plain CI step — a checksum-pinned download, Homebrew, or `cargo install`).
+**Decision.** Rejected: server / GitHub App; multi-provider fallback and model-tier routing (root cause 1 — an unmeasured swap is not a fix); the verify pass (root cause 5 — delete-only pressure); incremental marker review (root cause 6 — hides previously-seen blockers); PR posting; the v0.2 question surface beyond `needs_human` + per-finding choices. Amended (#144): a GitHub Action wrapper was first rejected as one more surface to version and secure; it shipped as a single root composite `action.yml` with no JavaScript or Docker runtime, because PR-time Actions are how review tools are adopted. It only wraps the plain CI step (checksum-verified download, then `furet review`), which stays supported.
 **Consequences.** No plugin registry, no provider abstraction, nothing hosted: a binary, shipped prebuilt (Release assets with SHA256SUMS and SLSA provenance) and installable via plain CI steps.
 
 ### ADR-7 — Library surface internal, semver-checks dropped (accepted)
