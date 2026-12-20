@@ -3,13 +3,12 @@
 
 //! Integration tests for the `furet` binary.
 
+mod common;
+
+use common::{bin, fresh_git_repo, git, git_repo_with_branch_secret};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_furet"))
-}
 
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/scan")
@@ -109,54 +108,6 @@ fn scan_exit_code_one_when_fail_on_severity_present() {
         .expect("run furet scan");
     // Assert: exit 1.
     assert_eq!(out.status.code(), Some(1));
-}
-
-/// Create a temp git repo with a `main` branch (one clean commit) and a
-/// `feat` branch carrying one committed secret file. Returns the repo dir.
-fn git_repo_with_branch_secret() -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "furet-test-repo-{}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".no-hooks")).expect("create repo dir");
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .args(args)
-            .output()
-            .expect("run git")
-    };
-    for args in [
-        ["init", "-b", "main"].as_slice(),
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["config", "core.hookspath", ".no-hooks"],
-        &["add", "-A"],
-        &["commit", "--no-gpg-sign", "-m", "base", "--allow-empty"],
-        &["checkout", "-b", "feat"],
-    ] {
-        assert!(git(args).status.success(), "git {args:?} failed");
-    }
-    fs::write(
-        dir.join("secret.py"),
-        "api_key = \"0123456789abcdef0123456789abcdef\"\n",
-    )
-    .expect("write secret");
-    assert!(git(&["add", "-A"]).status.success());
-    assert!(
-        git(&["commit", "--no-gpg-sign", "-m", "feat", "--allow-empty"])
-            .status
-            .success()
-    );
-    dir
 }
 
 #[test]
@@ -426,15 +377,7 @@ fn review_staged_reads_index_content_not_working_tree() {
     let dir = git_repo_with_branch_secret();
     let secret = "api_key = \"0123456789abcdef0123456789abc123\"\n";
     fs::write(dir.join("staged.py"), secret).unwrap();
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .args(args)
-            .output()
-            .expect("run git")
-    };
-    assert!(git(&["add", "staged.py"]).status.success());
+    git(&dir, &["add", "staged.py"]);
     fs::write(dir.join("staged.py"), "clean = true\n").unwrap();
     // Act: review only the staged diff.
     let out = bin()
@@ -500,15 +443,7 @@ fn scan_inside_a_repo_skips_gitignored_files_and_keeps_tracked_ones() {
     let dir = std::env::temp_dir().join(format!("furet-gitignore-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .args(args)
-            .output()
-            .expect("run git")
-    };
-    assert!(git(&["init", "-b", "main"]).status.success());
+    git(&dir, &["init", "-b", "main"]);
     fs::write(dir.join(".gitignore"), "ignored.py\n").unwrap();
     fs::write(
         dir.join("tracked.py"),
@@ -550,21 +485,13 @@ fn review_diff_mode_reports_only_added_lines_not_context_lines() {
     let dir = std::env::temp_dir().join(format!("furet-context-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join(".no-hooks")).unwrap();
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .args(args)
-            .output()
-            .expect("run git")
-    };
     for args in [
         ["init", "-b", "main"].as_slice(),
         &["config", "user.email", "t@t"],
         &["config", "user.name", "t"],
         &["config", "core.hookspath", ".no-hooks"],
     ] {
-        assert!(git(args).status.success(), "git {args:?} failed");
+        git(&dir, args);
     }
     // Base: secret on line 1, then 20 clean lines.
     let mut body = String::from("api_key = \"0123456789abcdef0123456789abc000\"\n");
@@ -572,20 +499,12 @@ fn review_diff_mode_reports_only_added_lines_not_context_lines() {
         body.push_str(&format!("clean_{i} = {i}\n"));
     }
     fs::write(dir.join("code.py"), &body).unwrap();
-    assert!(git(&["add", "-A"]).status.success());
-    assert!(
-        git(&["commit", "--no-gpg-sign", "-m", "base"])
-            .status
-            .success()
-    );
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "base"]);
     // Branch: append one clean line (hunk only touches the tail).
     fs::write(dir.join("code.py"), format!("{body}clean_21 = 21\n")).unwrap();
-    assert!(git(&["add", "-A"]).status.success());
-    assert!(
-        git(&["commit", "--no-gpg-sign", "-m", "feat"])
-            .status
-            .success()
-    );
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "feat"]);
     // Act
     let out = bin()
         .args(["review", "--base", "main", "--no-model"])
@@ -600,42 +519,6 @@ fn review_diff_mode_reports_only_added_lines_not_context_lines() {
         String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&dir);
-}
-
-/// Run git in `dir`, asserting success.
-fn run_git(dir: &std::path::Path, args: &[&str]) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("run git")
-        .status
-        .success()
-}
-
-/// Create an empty temp git repo (branch `main`, hooks disabled) with one
-/// empty base commit so staged diffs have a HEAD to diff against.
-fn fresh_git_repo() -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "furet-issue105-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".no-hooks")).expect("create repo dir");
-    for args in [
-        ["init", "-b", "main"].as_slice(),
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["config", "core.hookspath", ".no-hooks"],
-        &["add", "-A"],
-        &["commit", "--no-gpg-sign", "-m", "base", "--allow-empty"],
-    ] {
-        assert!(run_git(&dir, args), "git {args:?} failed");
-    }
-    dir
 }
 
 fn review_staged_json(dir: &PathBuf) -> (i32, String, String) {
@@ -668,7 +551,7 @@ fn review_finds_secrets_under_real_a_and_b_directories() {
         "api_key = \"0123456789abcdef0123456789abc002\"\n",
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: both files reviewed (no silent file_content miss).
@@ -696,7 +579,7 @@ fn review_matches_space_tab_quote_and_non_ascii_paths() {
     fs::write(dir.join("tab\tname.py"), secret("32")).unwrap();
     fs::write(dir.join("quote\"d.py"), secret("33")).unwrap();
     fs::write(dir.join("r\u{e9}sum\u{e9}.py"), secret("34")).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: every odd path joined its hunks and produced a finding.
@@ -737,11 +620,11 @@ fn review_whole_file_rule_fires_when_file_grows_past_threshold() {
             .collect::<String>(),
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]);
     let grown: String = (0..1001).map(|i| format!("let w{i} = {i};\n")).collect();
     fs::write(dir.join("big.rs"), grown).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: oversize-file fires despite line 1 being outside added ranges.
@@ -770,14 +653,14 @@ fn review_line_scoped_rules_stay_filtered_on_grown_file() {
             .collect::<String>(),
     );
     fs::write(dir.join("mixed.rs"), body).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "small"]);
     let grown: String =
         std::iter::once("api_key = \"0123456789abcdef0123456789abc099\"\n".to_string())
             .chain((0..1000).map(|i| format!("let w{i} = {i};\n")))
             .collect();
     fs::write(dir.join("mixed.rs"), grown).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, _stderr) = review_staged_json(&dir);
     // Assert: the pre-existing secret (line 1) stays filtered.
@@ -796,10 +679,10 @@ fn review_rename_only_into_workflows_is_reviewed() {
         "name: deploy\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh pr merge 1\n",
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "wf"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "wf"]);
     fs::create_dir_all(dir.join(".github/workflows")).unwrap();
-    assert!(run_git(&dir, &["mv", "wf.yml", ".github/workflows/wf.yml"]));
+    git(&dir, &["mv", "wf.yml", ".github/workflows/wf.yml"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the rename-only diff still surfaces the violation at dst.
@@ -827,7 +710,7 @@ fn review_nul_byte_file_is_still_reviewed() {
         "api_key = \"0123456789abcdef0123456789abc044\"\n\0\n",
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: reviewed in full, not skipped as binary.
@@ -850,14 +733,14 @@ fn review_trigger_only_change_fires_pull_request_target() {
     };
     fs::create_dir_all(dir.join(".github/workflows")).unwrap();
     fs::write(dir.join(".github/workflows/ci.yml"), wf("pull_request")).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "ci"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "ci"]);
     fs::write(
         dir.join(".github/workflows/ci.yml"),
         wf("pull_request_target"),
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the rule fires despite the flagged checkout line being untouched.
@@ -890,14 +773,14 @@ fn review_deletion_only_edit_does_not_resurrect_pre_existing_issue() {
         format!("percent = {out_of_bounds}\n# marker comment\n"),
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]);
     fs::write(
         dir.join("metrics.py"),
         format!("percent = {out_of_bounds}\n"),
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the pre-existing issue (line 1, untouched) stays filtered.
@@ -915,7 +798,7 @@ fn review_closed_stdout_pipe_exits_zero_not_panic() {
         .map(|i| format!("api_key = \"0123456789abcdef0123456789{i:03}\"\n"))
         .collect();
     fs::write(dir.join("many.py"), many).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     let bin_path = env!("CARGO_BIN_EXE_furet");
     let script = format!("set -o pipefail; '{bin_path}' review --staged --no-model | head -c 1");
     // Act
@@ -999,7 +882,7 @@ fn scan_in_git_repo_does_not_follow_symlinks() {
     )
     .unwrap();
     std::os::unix::fs::symlink(outside.join("evil.py"), dir.join("tracked_link.py")).unwrap();
-    assert!(run_git(&dir, &["add", "real.py", "tracked_link.py"]));
+    git(&dir, &["add", "real.py", "tracked_link.py"]);
     std::os::unix::fs::symlink(outside.join("evil.py"), dir.join("untracked_link.py")).unwrap();
     // Act
     let out = bin()
@@ -1049,8 +932,8 @@ fn review_with_diff_noprefix_config_still_finds_secrets() {
         "api_key = \"0123456789abcdef0123456789abc077\"\n",
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["config", "diff.noprefix", "true"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["config", "diff.noprefix", "true"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert
@@ -1084,13 +967,13 @@ fn review_crafted_plus_header_line_does_not_hide_later_hunk() {
     let dir = fresh_git_repo();
     let base: Vec<String> = (1..=20).map(|i| format!("x{i} = {i}\n")).collect();
     fs::write(dir.join("app.py"), base.concat()).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
-    assert!(run_git(&dir, &["commit", "--no-gpg-sign", "-m", "app"]));
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "--no-gpg-sign", "-m", "app"]);
     let mut changed = base.clone();
     changed[1] = "++ /dev/null\n".to_string();
     changed[11] = "api_key = \"0123456789abcdef0123456789abc167\"\n".to_string();
     fs::write(dir.join("app.py"), changed.concat()).unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: hunk 2 survives and its secret fails the gate.
@@ -1111,7 +994,7 @@ fn review_staged_colon_prefixed_path_reads_stage_zero() {
         "api_key = \"0123456789abcdef0123456789abc168\"\n",
     )
     .unwrap();
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert
@@ -1170,10 +1053,7 @@ fn review_staged_unloadable_gitlink_stays_non_fatal() {
     // so its content load fails; that must not turn into an error.
     let dir = fresh_git_repo();
     let cacheinfo = format!("160000,{},sub", "5".repeat(40));
-    assert!(run_git(
-        &dir,
-        &["update-index", "--add", "--cacheinfo", &cacheinfo]
-    ));
+    git(&dir, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert
@@ -1195,7 +1075,7 @@ fn env_mismatch_repo(file: &str) -> PathBuf {
         let content = "jobs:\n  deploy:\n    environment: staging\n";
         fs::write(dir.join(wf).join("deploy.yml"), content).unwrap();
     }
-    assert!(run_git(&dir, &["add", "-A"]));
+    git(&dir, &["add", "-A"]);
     dir
 }
 

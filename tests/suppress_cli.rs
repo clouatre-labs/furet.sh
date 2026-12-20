@@ -4,42 +4,15 @@
 //! Integration tests for `furet review` acceptance tracking
 //! (furet-suppress.toml).
 
+mod common;
+
+use common::{bin, commit_file, git_repo_with_branch_file, git_repo_with_branch_secret};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_furet"))
-}
-
-/// Secret-shaped line flagged by `sec/hardcoded-secret` (never suppressible).
-const SECRET_LINE: &str = "api_key = \"0123456789abcdef0123456789abcdef\"\n";
+use std::path::Path;
 
 /// Workflow flagged once by `wf/pull-request-target` (suppressible).
 const PRT_WORKFLOW: &str = "name: prt\non:\n  pull_request_target:\njobs:\n  build:\n    runs-on: ubuntu-26.04-arm\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          ref: refs/pull/123/head\n      - run: make test\n";
 const PRT_PATH: &str = ".github/workflows/prt.yml";
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("run git");
-    assert!(out.status.success(), "git {args:?} failed");
-}
-
-/// Write `content` to `path` in `dir` and commit it.
-fn commit_file(dir: &Path, path: &str, content: &str) {
-    let file = dir.join(path);
-    fs::create_dir_all(file.parent().unwrap()).expect("create parent dir");
-    fs::write(file, content).expect("write file");
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &["commit", "--no-gpg-sign", "-m", "change", "--allow-empty"],
-    );
-}
 
 fn review(dir: &Path, extra: &[&str]) -> std::process::Output {
     bin()
@@ -48,42 +21,6 @@ fn review(dir: &Path, extra: &[&str]) -> std::process::Output {
         .current_dir(dir)
         .output()
         .expect("run furet review")
-}
-
-/// Create a temp git repo with a `main` branch (one clean commit) and a
-/// `feat` branch carrying one committed secret file. Returns the repo dir.
-fn git_repo_with_branch_secret() -> PathBuf {
-    git_repo_with_branch_file("secret.py", SECRET_LINE)
-}
-
-/// Create a temp git repo with a `main` branch (one clean commit) and a
-/// `feat` branch carrying one committed file. Returns the repo dir.
-fn git_repo_with_branch_file(path: &str, content: &str) -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "furet-test-repo-{}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".no-hooks")).expect("create repo dir");
-    for args in [
-        ["init", "-b", "main"].as_slice(),
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["config", "core.hookspath", ".no-hooks"],
-        &["add", "-A"],
-        &["commit", "--no-gpg-sign", "-m", "base", "--allow-empty"],
-        &["checkout", "-b", "feat"],
-    ] {
-        git(&dir, args);
-    }
-    commit_file(&dir, path, content);
-    dir
 }
 
 #[test]
