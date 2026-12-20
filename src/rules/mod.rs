@@ -52,8 +52,9 @@ pub trait Rule: Sync {
     /// (only `wf/env-mismatch` reads it, for `[environments]`).
     fn check(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding>;
     /// Whether findings are file-level (issue #105): such rules are
-    /// exempt from the diff-mode added-lines filter and anchor at line 1.
-    /// Only mechanical hygiene rules are file-level today.
+    /// exempt from the diff-mode added-lines filter. File-level today:
+    /// `hygiene/*` (anchored at line 1), `wf/missing-permission` and
+    /// `wf/pull-request-target` (anchored at the matching line).
     fn whole_file(&self) -> bool {
         false
     }

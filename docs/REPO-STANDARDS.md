@@ -6,8 +6,9 @@ The org-wide baseline lives in [`clouatre-labs/.github`](https://github.com/clou
 
 | Artifact | Purpose | Source |
 |---|---|---|
-| `.github/workflows/ci.yml` | Required check `CI Result`; calls golden `lint-commits` and `security-lint` (TruffleHog, zizmor, REUSE, markdownlint, runner-policy) | golden callers |
+| `.github/workflows/ci.yml` | Required check `CI Result`; calls golden `lint-commits` and `security-lint` (Betterleaks secret scan, zizmor, REUSE, markdownlint, cargo-deny, runner-policy), plus the Rust, self-scan, and doc-versions jobs | golden callers |
 | `.github/workflows/release.yml` | Release automation | repo |
+| `.github/workflows/fuzz.yml` | Weekly cargo-fuzz run of `fuzz/fuzz_targets/parse_diff.rs` | repo |
 | `.github/actionlint.yaml` | Declares `oci-arm` to `actionlint` | repo |
 | `.github/CODEOWNERS` | `@clouatre-labs/maintainers` on all paths; `@clouatre-labs/security-reviewers` on `.github/workflows/` | org standard |
 | `REUSE.toml`, `LICENSES/Apache-2.0.txt` | REUSE 3.2 licensing for repo metadata; new source files carry SPDX headers | repo |
@@ -23,4 +24,4 @@ The org-wide baseline lives in [`clouatre-labs/.github`](https://github.com/clou
 
 ## Local verification
 
-`actionlint && zizmor --min-severity medium .github/workflows && bunx markdownlint-cli2 '**/*.md' && uvx reuse lint`
+`actionlint && zizmor --min-severity medium .github/workflows && bunx markdownlint-cli2 '**/*.md' && uvx --from 'reuse[charset-normalizer]' reuse lint`

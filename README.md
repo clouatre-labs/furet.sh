@@ -25,7 +25,7 @@ From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust too
 cargo install furet-cli
 ```
 
-Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow publishes to crates.io via trusted publishing, creates the GitHub Release, and updates the Homebrew formula (`brew install clouatre-labs/tap/furet`).
+Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow builds the binaries, attests their SLSA provenance, creates the GitHub Release, publishes to crates.io via trusted publishing, and updates the Homebrew formula (`brew install clouatre-labs/tap/furet`).
 
 ## Quickstart
 
@@ -65,8 +65,8 @@ decision layer: on — diff sent to Cloudflare Workers AI
 issue  wf/missing-permission  .github/workflows/release.yml:24
   workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
   fix: see the linked authority for the recommended fix
-suggestion  parse/fail-open-cast  src/config.rs:41
-  an unchecked nullish default cast (the `??` default is not proven safe for this input)
+suggestion  parse/fail-open-cast  src/config.ts:41
+  parsing failure silently produces a default: this line falls back to an unchecked nullish default cast (the `??` default is not proven safe for this input)
   fix: handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting
 
 2 finding(s): issue=1, suggestion=1
@@ -80,14 +80,14 @@ Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout (no prose prefix or suffix):
 
 - **Envelope fields:** `schema` (`"furet.report/v1"`), `findings` (each with `rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
-- **Review gate fields** (omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `risk_area`, `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), and `needs_human` (present when Layer 1 ran).
+- **Review gate fields** (omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `risk_area`, `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `needs_human` (present when Layer 1 ran), `layer1` (`status`: `"ran"`, `"failed"`, or `"skipped"`; `rejected_drops`), and `suppressed` (present when > 0).
 - **Exit codes:** `0` clean or `approve` below `--fail-on`; `1` findings at/above `--fail-on`, or `verdict` is `request_changes` / `needs_human`; `2` usage or runtime error.
 - **Self-repair loop:** run `furet review --output json`, apply fixes from each finding's `remediation`, and re-run until exit `0`; stop and escalate if `verdict` is `needs_human`.
 
 ## Configuration
 
-- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The text header states which layer ran (`decision layer: skipped (no key)` vs `decision layer: on — diff sent to Cloudflare Workers AI`); the token is never logged. Layer 1 sends redacted added lines; redaction is best-effort, not a privacy boundary, so pass `--no-model` for sensitive repos.
-- **`furet.toml`** (optional): policy table plus `[environments]` protected-environment inventory, with 2-level precedence (`--policy` > repo `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)).
+- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The text header states which layer ran (`decision layer: on — diff sent to Cloudflare Workers AI`, `decision layer: skipped (no key)`, or `decision layer: failed (<reason>)`); the token is never logged. Layer 1 sends redacted added lines; redaction is best-effort, not a privacy boundary, so pass `--no-model` for sensitive repos.
+- **`furet.toml`** (optional): policy table plus `[environments]` protected-environment inventory, first found wins (`--policy` > repo-root `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)).
 - **`[environments]` in `furet.toml`** (optional): protected environment inventory for `wf/env-mismatch` (missing or empty table is a no-op; a wrong type or unknown key exits 2):
 
   ```toml
@@ -138,7 +138,7 @@ jobs:
           sarif_file: furet.sarif
 ```
 
-`furet review` exits `1` when findings meet the `--fail-on` threshold, which fails the step; set `continue-on-error: true` on it for advisory mode.
+`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` on it for advisory mode.
 
 On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy. Pass `--no-suppress` and an explicit `--fail-on` in CI, and protect both files with CODEOWNERS.
 
@@ -149,7 +149,7 @@ Eleven rules across five families, each with positive, negative, and near-miss f
 - **`hygiene/`**: oversize and generated files
 - **`wf/`**: GitHub Actions workflow security and hygiene
 - **`sec/`**: secret and token detection, output redacted
-- **`parse/`**: syntax and parse hazards
+- **`parse/`**: fail-open parsing and permissive defaults
 - **`num/`**: numeric pitfalls
 
 ```sh
@@ -162,7 +162,7 @@ cargo test          # fixture-gate harness validates every rule against its corp
 ```sh
 cargo build
 cargo test                                  # unit + fixture-gate tests
-cargo clippy --profile ci -- -D warnings    # lint gate, as in CI
+cargo clippy --all-targets --profile ci -- -D warnings  # lint gate, as in CI
 cargo fmt --check
 ```
 

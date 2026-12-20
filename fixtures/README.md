@@ -2,8 +2,8 @@
 
 Layer 0 rule fixtures. Two trees live here:
 
-- `scan/` — M0 end-to-end fixtures exercised by `tests/cli.rs` via
-  `furet scan`. Unchanged since M0.
+- `scan/` — end-to-end fixtures exercised by `tests/cli.rs` via
+  `furet scan`.
 - `rules/<rule-id-with-slashes>/` — per-rule fixture directories exercised by
   the Layer 0 gate in `tests/fixtures.rs`. One directory per registered rule,
   named after the rule id (`wf/cron-window` → `rules/wf/cron-window/`). A
@@ -25,7 +25,8 @@ Layer 0 rule fixtures. Two trees live here:
     repeated per finding. A file present on disk but absent from `findings`
     must produce no finding.
   A `furet.toml` file with an `[environments]` table (e.g. `wf/env-mismatch/`)
-  additionally supplies the `RuleContext` inventory for the directory.
+  supplies the directory's policy, and with it the protected-environment
+  inventory.
 
 ## How the harness runs
 

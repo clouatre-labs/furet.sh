@@ -36,7 +36,7 @@ Direct lessons carried into this spec (from aptu's audit docs):
 ## 3. Principles
 
 1. **Deterministic before statistical.** If a rule can be written as code, it is a rule. The model is only asked questions a rule cannot answer.
-2. **The cheapest model call is the one you skip.** Layer 0 runs keyless and offline; Layer 1 is one call, and only on diffs that pass Layer 0 hygiene.
+2. **The cheapest model call is the one you skip.** Layer 0 runs keyless and offline; Layer 1 is one call, and only when Layer 0 leaves findings to judge.
 3. **Probabilities, not prose.** Output is typed findings with numbers. Templates render text; nothing generates prose.
 4. **Policy is code.** Thresholds live in a versioned, testable policy file, not in a prompt.
 5. **Local-first.** Reads from the working tree and git. Network is optional and Furet degrades cleanly without it.
@@ -47,7 +47,7 @@ Direct lessons carried into this spec (from aptu's audit docs):
 ### Goals
 
 - `furet review` on a branch gives a findings report in seconds, zero configuration.
-- Layer 0 alone catches the aptu-blocker families: CI workflow permissions/environments, cron window sanity, fail-open parsing, numeric-constant sanity, secrets, injection markers.
+- Layer 0 alone catches the aptu-blocker families: CI workflow permissions/environments, cron window sanity, fail-open parsing, numeric-constant sanity, secrets.
 - Layer 1 (Clef 2) supplies risk routing and judgment calls with calibrated probabilities, in a single request.
 - CI gating via `--fail-on`, verdicts, and exit codes; SARIF for GitHub Code Scanning.
 - A fixture eval suite that scores every change to rules or policy; Layer 0 fixtures run in CI without any key.
@@ -87,6 +87,7 @@ git diff / working tree
 ```text
 src/
 ├── main.rs          # CLI (clap derive)
+├── review.rs        # `review` subcommand (bin module)
 ├── lib.rs           # library root (internal, not a stable API)
 ├── diff.rs          # git plumbing: unified diff parsing
 ├── findings.rs      # Finding type, severity, confidence
@@ -100,7 +101,8 @@ src/
 ├── decision.rs      # Layer 1: Clef 2 client + deterministic risk_area
 ├── policy.rs        # policy table load + verdict gate
 ├── report.rs        # text/JSON/SARIF renderers
-└── scan.rs          # whole-tree scan
+├── scan.rs          # whole-tree scan
+└── suppress.rs      # furet-suppress.toml acceptance tracking
 fixtures/            # eval corpus: files + expected findings
 tests/               # CLI and fixture-gate tests
 ```
@@ -118,21 +120,21 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 | **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `[environments]` in `furet.toml`) | Encodes aptu blockers |
 | **Fail-open parsing** | `parse/fail-open-cast` (TS `as` / Rust `as` casts permissive-first), `parse/unknown-to-permissive` (match arms mapping unknown input to the live/enabled branch) | Regex-based at PoC; tree-sitter later |
 | **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` | Narrow, high-precision rules only |
-| **Secrets** | port of aptu `security/patterns.json` (AWS, tokens, keys, `.env`) | Ported and tested in aptu |
-| **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` (data formats — JSON, lockfiles, patches, SVGs, minified bundles — are out of scope; issue #106) | M0, done. Gates Layer 1 |
+| **Secrets** | `sec/hardcoded-secret`: port of aptu `security/patterns.json` plus AWS, Slack, JWT, PEM private-key, and credentialed database-URL patterns | Ported and tested in aptu |
+| **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` (data formats — JSON, lockfiles, patches, SVGs, minified bundles — are out of scope; issue #106) | M0, done |
 
 Comment lines are not rule evidence (#110): a pattern that only appears on a full-line YAML `#` comment does not fire; an inline trailing comment after real code does.
 
 Some bug classes found in the #114 recall sweep are delegated to specialized tools rather than reimplemented as Layer 0 regexes: workflow script injection, unpinned third-party actions, and invalid cron dates belong to zizmor/actionlint; JSON-embedded secrets and unquoted YAML secrets belong to Betterleaks. Known regex-scope misses (TS object-literal percent bounds, TOML numeric config, inline-map/expression workflow environments) are documented in `fixtures/README.md` rather than massaged into passing.
 
-Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. Whole-file rules (the `hygiene/*` family) are exempt: their findings anchor at line 1 and fire whenever the file is part of the diff (#105). Files whose diff carries no line hunks (pure renames, mode-only or binary changes) are also reviewed in full, since there is no added-range evidence to narrow to. Hunk parsing treats `+++ ` as a file header only outside a hunk and ends a hunk at the next `diff ` line, so added content shaped like a header cannot hide later hunks (#167). Changed paths must be valid UTF-8: a non-UTF-8 path exits `2` instead of being reviewed as empty, while file content stays leniently decoded; `--staged` reads index stage 0 (`:0:<path>`). Untracked files are out of review scope: `review` only sees paths named by `git diff`, while `scan` covers tracked plus untracked-but-not-ignored files. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one, never following symlinks.
+Diff-mode review reports findings only on added lines (#102): a defect on an untouched context line is pre-existing and does not fail the gate. Whole-file rules are exempt and fire whenever the file is part of the diff (#105): `hygiene/*` (anchored at line 1), `wf/missing-permission`, and `wf/pull-request-target` (anchored at the matching line). Files whose diff carries no line hunks (pure renames, mode-only or binary changes) are also reviewed in full, since there is no added-range evidence to narrow to. Hunk parsing treats `+++ ` as a file header only outside a hunk and ends a hunk at the next `diff ` line, so added content shaped like a header cannot hide later hunks (#167). Changed paths must be valid UTF-8: a non-UTF-8 path exits `2` instead of being reviewed as empty, while file content stays leniently decoded; `--staged` reads index stage 0 (`:0:<path>`). Untracked files are out of review scope: `review` only sees paths named by `git diff`, while `scan` covers tracked plus untracked-but-not-ignored files. `scan` is gitignore-aware inside a repository (`git ls-files`) and plain-walks outside one, never following symlinks.
 
 ### 7.3 Rule contract
 
 - A rule is a pure function over file content / diff: no I/O, no clocks, no randomness — fixture-testable.
-- Rules declare applicability by path glob; a workflow rule never runs on `*.rs`.
+- Rules declare applicability with a path predicate (`Rule::applies`); a workflow rule never runs on `*.rs`.
 - Every rule ships with at least one positive fixture, one negative fixture, and one anti-fixture (near-miss that must NOT fire).
-- Layer 0 always runs. `severity: issue` rules cannot be disabled without an explicit, commented policy override that Furet prints in the report.
+- Layer 0 always runs. No policy key disables a rule or changes its severity; accepted findings go in `furet-suppress.toml` (§10), and the decision layer never drops an `issue` finding.
 
 ## 8. Layer 1 — Decision model (Clef 2)
 
@@ -173,7 +175,7 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 
 - No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`. Supported mode, not an error.
 - Decision call fails or times out (10 s hard limit), or returns a malformed answer (a `needs_human` probability that is not a number in [0, 1], or an unknown per-finding choice) → same as no-key mode with a warning line. No retries, no fallback chain.
-- Cloudflare is the only Layer 1 provider at launch; the client is ~200 LOC, so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
+- Cloudflare is the only Layer 1 provider at launch; the client is one module (`src/decision.rs`), so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
 
 ## 9. CLI reference
 
@@ -184,17 +186,17 @@ furet review [REFERENCE]     Find defects in the working tree (default), staged 
   --fail-on <SEV>            Lowest severity that fails the run: info|suggestion|warning|issue (overrides policy.fail_on)
   --output <text|json|sarif> Output format (default: text)
   --no-model                 Force Layer 0 only
-  --policy <PATH>            Policy table override
+  --policy <PATH>            Policy file (default: repo-root furet.toml, else built-in defaults)
   --record                   Merge the run's findings into furet-suppress.toml (accepted findings; gate still applies)
   --no-suppress              Disable furet-suppress.toml filtering for this run
 
 furet scan [PATH]            Layer 0 over a whole tree (no diff, no model). Default: "."; inside a git repository the walk is gitignore-aware (git ls-files)
   --fail-on <SEV>            Same semantics as review
-  --exclude <PREFIX>         Repeatable path excludes (matches component or suffix)
+  --exclude <PATTERN>        Repeatable; skips files with a path component equal to PATTERN or a name ending in it
   --output <text|json|sarif> Output format (default: text)
 
-furet policy validate        Validate the policy table and print the effective config
-  --policy <PATH>            Optional policy table path
+furet policy validate        Validate the policy file and print the effective config as JSON (warnings on stderr)
+  --policy <PATH>            Same as review
 furet rules list             List rule IDs, severities, confidence, and descriptions
 ```
 
@@ -204,7 +206,7 @@ furet rules list             List rule IDs, severities, confidence, and descript
 |---|---|
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
 | 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
-| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, or an unparseable diff header (fail-closed targeting never yields a findings verdict) |
+| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, an unparseable diff header, an invalid `furet.toml`, or a corrupt `furet-suppress.toml` on `review` (fail-closed targeting never yields a findings verdict) |
 
 ### Report format (text)
 
@@ -232,7 +234,7 @@ With `--output json` on `review` or `scan`, stdout is a single self-contained JS
 
 Zero configuration for the default experience. Optional files:
 
-- **`furet.toml`** (policy table and `[environments]` protected-environment inventory): 2-level precedence (`--policy <PATH>` > repo-root `furet.toml` > built-in defaults; no merge semantics).
+- **`furet.toml`** (policy table and `[environments]` protected-environment inventory): first found wins, no merge (`--policy <PATH>` > repo-root `furet.toml` > built-in defaults). A missing `--policy` path, a `[policy] version` other than 1, or invalid TOML exits 2; unknown keys and invalid `[gate]`/`[risk]` values warn on stderr and keep the defaults. `scan` reads the repo-root `furet.toml` (outside a repository, the scan path's).
 - **`[environments]` in `furet.toml`** (protected environment inventory for `wf/env-mismatch`):
 
   ```toml
@@ -254,7 +256,7 @@ Zero configuration for the default experience. Optional files:
   reason = "accepted by owner"
   ```
 
-  A fingerprint is a 16-hex-char FNV-1a hash over rule id, file path, line number, and a normalized message (whitespace collapsed), so it is stable across runs and platforms and can never cross-out identical findings on different lines of the same file. A finding that moves lines no longer matches its acceptance (fail closed: it resurfaces), and entries matching no current finding are reported as stale (`N stale suppression(s) in furet-suppress.toml no longer match any finding`, stderr only) by `furet scan` over the repository root without `--exclude`, never by `review`, whose findings are diff-scoped — re-record or remove them. A missing file is a transparent no-op; a corrupt file is a loud environment error (exit 2). `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record to refresh entries after upgrades or line shifts. Suppressed findings never fail the gate, never reach the Layer 1 call (which is skipped when no findings remain), and are counted in the stderr footer (`N finding(s) suppressed (furet-suppress.toml)`), the top-level JSON `suppressed` field, and the SARIF run property `suppressed` — never silently dropped. `sec/hardcoded-secret` findings are never suppressible: the redacted message keeps only the first 4 characters and the length, so a fingerprint cannot tell two same-shape keys apart. `review --record` refuses them (`refusing to record N sec/hardcoded-secret finding(s) …: remove the secret and rotate it`, stderr) and records the rest; existing entries matching a secret finding are ignored with a stderr note (`ignored N suppression(s) in furet-suppress.toml for sec/hardcoded-secret …`) and the finding still fails the gate. Remove and rotate the secret; test and fixture paths are already exempt from the rule.
+  A fingerprint is a 16-hex-char FNV-1a hash over rule id, file path, line number, and a normalized message (whitespace collapsed), so it is stable across runs and platforms and can never cross-out identical findings on different lines of the same file. A finding that moves lines no longer matches its acceptance (fail closed: it resurfaces), and entries matching no current finding are reported as stale (`N stale suppression(s) in furet-suppress.toml no longer match any finding`, stderr only) by `furet scan` over the repository root without `--exclude`, never by `review`, whose findings are diff-scoped — re-record or remove them. A missing file is a transparent no-op; a corrupt file fails `review` with exit 2 and makes a whole-tree `scan` warn. `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record to refresh entries after upgrades or line shifts. Suppressed findings never fail the gate, never reach the Layer 1 call (which is skipped when no findings remain), and are counted in the stderr footer (`N finding(s) suppressed (furet-suppress.toml)`), the top-level JSON `suppressed` field, and the SARIF run property `suppressed` — never silently dropped. `sec/hardcoded-secret` findings are never suppressible: the redacted message keeps only the first 4 characters and the length, so a fingerprint cannot tell two same-shape keys apart. `review --record` refuses them (`refusing to record N sec/hardcoded-secret finding(s) …: remove the secret and rotate it`, stderr) and records the rest; existing entries matching a secret finding are ignored with a stderr note (`ignored N suppression(s) in furet-suppress.toml for sec/hardcoded-secret …`) and the finding still fails the gate. Remove and rotate the secret; test and fixture paths are already exempt from the rule.
 
 Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
@@ -275,8 +277,8 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 ## 13. Evaluation and quality gates
 
 1. **Fixture corpus** (`fixtures/`): minimal files/diffs with expected findings, seeded with the aptu missed blockers + 10+ negative fixtures (near-misses included).
-2. **Layer 0 gate (CI, keyless):** every fixture assertion must pass on every PR touching `rules/` or `policy/`. This replaces the deleted verification pass.
-3. **Decision layer eval (keyed, on demand):** run the corpus through the full pipeline; score correct vs confidently-wrong verdicts; a drop ≥ 10 points flags model or policy.
+2. **Layer 0 gate (CI, keyless):** every fixture assertion must pass on every PR touching `src/`, `tests/`, or `fixtures/`. This replaces the deleted verification pass.
+3. **Decision layer eval (keyed, on demand):** record answers over `fixtures/eval/` and tune `[gate]` thresholds (§8.3); no replay harness ships (#103).
 4. **Latency budget:** Layer 0 under 500 ms on a 1k-line diff; end-to-end under 10 s with the decision call.
 
 ## 14. Milestones
@@ -289,7 +291,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | **M3 — Polish & KISS cuts** | Per-finding keep/drop/escalate, `furet-scan` CI self-scan, unified `--output`, deterministic `risk_area`, `furet.report/v1` agent contract (`--post` and unused Layer 1 questions cut) | Self-scan green; JSON/exit gate verified | **Done** |
 | **Release engineering** | crates.io `0.1.0`–`0.4.6` published (trusted publishing, tag-driven `release.yml`), Homebrew tap (`clouatre-labs/homebrew-tap`, prebuilt binaries), aptu repo archival | `furet-cli` `0.4.6` live on crates.io and Homebrew | **Done** |
 | **Deferred — remaining release engineering** | Docs page | post-0.4.6 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
-| **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `--name-status -z` records and unified `@@` ranges via `furet_cli::diff` | findings triaged as bugs, not gates | Explicitly deferred |
+| **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `furet_cli::diff::parse_unified_diff` and `decision::classify_risk_area` | findings triaged as bugs, not gates | Explicitly deferred |
 | **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
 ## 15. Risks and mitigations
@@ -297,7 +299,7 @@ Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No
 | Risk | Mitigation |
 |---|---|
 | Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → tune `[gate]` thresholds in `furet.toml` (the replay harness was removed in #103; any future replay must pin `Policy::default()` and check the wording stamp) |
-| Rules produce noise | Anti-fixture per rule; `--fail-on` defaults to `issue`; severity is policy, reversible without a release |
+| Rules produce noise | Anti-fixture per rule; the gate threshold (`--fail-on`, `[gate] fail_on`, default `issue`) changes without a release; `furet-suppress.toml` records accepted findings |
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
 | furet name collisions | Resolved: crate `furet-cli` (published), Homebrew formula name free, binary `furet` |
 
