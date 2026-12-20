@@ -910,6 +910,42 @@ fn scan_does_not_follow_symlinks_outside_the_tree() {
     let _ = fs::remove_dir_all(&outside);
 }
 
+#[cfg(unix)]
+#[test]
+fn scan_in_git_repo_does_not_follow_symlinks() {
+    // Arrange: a git repo with a regular secret file plus a tracked and an
+    // untracked symlink, each pointing at a secret outside (issue #170).
+    let outside = std::env::temp_dir().join(format!("furet-gitlink-out-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("evil.py"),
+        "api_key = \"0123456789abcdef0123456789abc170\"\n",
+    )
+    .unwrap();
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("real.py"),
+        "api_key = \"0123456789abcdef0123456789abc171\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.join("evil.py"), dir.join("tracked_link.py")).unwrap();
+    assert!(run_git(&dir, &["add", "real.py", "tracked_link.py"]));
+    std::os::unix::fs::symlink(outside.join("evil.py"), dir.join("untracked_link.py")).unwrap();
+    // Act
+    let out = bin()
+        .args(["scan", dir.to_str().unwrap(), "--output", "json"])
+        .output()
+        .expect("run furet scan");
+    // Assert: the regular file is still scanned; neither link is read.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "stdout: {stdout}");
+    assert!(stdout.contains("real.py"), "stdout: {stdout}");
+    assert!(!stdout.contains("_link.py"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+}
+
 #[test]
 fn policy_validate_warns_on_bare_string_fail_on() {
     // Arrange: [gate] fail_on as a bare string instead of an array.
