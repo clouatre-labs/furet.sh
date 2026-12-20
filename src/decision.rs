@@ -66,8 +66,9 @@ pub fn credentials() -> Option<Credentials> {
 /// Outcome of the decision-layer step for one review run.
 #[derive(Debug)]
 pub enum DecisionLayer {
-    /// No credentials (or `--no-model`): Layer 0 only, supported mode.
-    Skipped,
+    /// Layer 0 only, supported mode; carries the reason (`no key`,
+    /// `--no-model`, or `no findings`).
+    Skipped(&'static str),
     /// The call succeeded; typed answers with probabilities are attached.
     Active(DecisionAnswers),
     /// The call failed; a warning is carried and the run continues keyless.
@@ -78,7 +79,7 @@ impl DecisionLayer {
     /// Report header line per SPEC §8.4.
     pub fn header(&self) -> String {
         match self {
-            DecisionLayer::Skipped => "decision layer: skipped (no key)".to_string(),
+            DecisionLayer::Skipped(reason) => format!("decision layer: skipped ({reason})"),
             DecisionLayer::Active(_) => {
                 "decision layer: on — diff sent to Cloudflare Workers AI".to_string()
             }
@@ -99,7 +100,7 @@ impl DecisionLayer {
     /// whether the decision layer ran, failed, or was skipped.
     pub fn status(&self) -> &'static str {
         match self {
-            DecisionLayer::Skipped => "skipped",
+            DecisionLayer::Skipped(_) => "skipped",
             DecisionLayer::Active(_) => "ran",
             DecisionLayer::Failed(_) => "failed",
         }
@@ -833,8 +834,12 @@ mod tests {
             "decision layer: failed (boom)"
         );
         assert_eq!(
-            DecisionLayer::Skipped.header(),
+            DecisionLayer::Skipped("no key").header(),
             "decision layer: skipped (no key)"
+        );
+        assert_eq!(
+            DecisionLayer::Skipped("--no-model").header(),
+            "decision layer: skipped (--no-model)"
         );
     }
 

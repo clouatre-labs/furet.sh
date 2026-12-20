@@ -57,7 +57,7 @@ pub fn hunk_added_range(header: &str) -> Option<(u32, u32)> {
 /// Which changes to diff.
 #[derive(Debug, Clone, Default)]
 pub enum DiffTarget {
-    /// `git diff HEAD` — unstaged working-tree changes.
+    /// `git diff HEAD`: staged and unstaged changes to tracked files.
     #[default]
     WorkingTree,
     /// `git diff --cached` — staged changes.

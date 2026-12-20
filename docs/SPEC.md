@@ -173,7 +173,7 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 
 ### 8.4 Degradation
 
-- No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`. Supported mode, not an error.
+- No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`; `--no-model` and a run with no findings print `skipped (--no-model)` and `skipped (no findings)`. Supported mode, not an error.
 - Decision call fails or times out (10 s hard limit), or returns a malformed answer (a `needs_human` probability that is not a number in [0, 1], or an unknown per-finding choice) → same as no-key mode with a warning line. No retries, no fallback chain.
 - Cloudflare is the only Layer 1 provider at launch; the client is one module (`src/decision.rs`), so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
 
