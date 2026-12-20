@@ -242,7 +242,7 @@ Zero configuration for the default experience. Optional files:
 
   Missing, empty, or unparsable `[environments]` is a no-op (never an error).
   This table replaces the former standalone `.furet/environments.toml` file
-  (breaking change in 0.5.0; migrate by moving `protected = [...]` under
+  (breaking change in 0.4.2; migrate by moving `protected = [...]` under
   `[environments]` in `furet.toml`).
 - **`furet-suppress.toml`** (accepted findings for `review`): list of fingerprints with optional reasons:
 
