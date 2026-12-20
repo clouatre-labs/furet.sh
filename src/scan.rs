@@ -87,6 +87,11 @@ fn scan_tree(root: &Path, excludes: &[String]) -> anyhow::Result<Vec<Finding>> {
                 continue;
             }
             let path = root.join(&rel);
+            // Never follow symlinks, matching walk() (issue #170): a
+            // tracked link could point outside the checkout or at /dev/zero.
+            if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+                continue;
+            }
             let Ok(content) = fs::read_to_string(&path) else {
                 // Skip binaries and unreadable files; scanning is best-effort.
                 continue;
