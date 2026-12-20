@@ -178,9 +178,9 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 ## 9. CLI reference
 
 ```text
-furet review [REFERENCE]     Find defects in the working tree (default), staged diff, or ref range
+furet review [REFERENCE]     Find defects in the working tree (default), staged diff, or ref range; REFERENCE requires --base
   --base <BASE>              Base ref; alone, diffs BASE...HEAD; with REFERENCE, diffs BASE...REFERENCE
-  --staged                   Review only staged changes
+  --staged                   Review only staged changes; conflicts with --base and REFERENCE
   --fail-on <SEV>            Lowest severity that fails the run: info|suggestion|warning|issue (overrides policy.fail_on)
   --output <text|json|sarif> Output format (default: text)
   --no-model                 Force Layer 0 only
@@ -204,7 +204,7 @@ furet rules list             List rule IDs, severities, confidence, and descript
 |---|---|
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
 | 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
-| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, or an unparseable diff header (fail-closed targeting never yields a findings verdict) |
+| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, or an unparseable diff header (fail-closed targeting never yields a findings verdict) |
 
 ### Report format (text)
 
