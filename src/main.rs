@@ -110,15 +110,27 @@ fn scan(
 ) -> anyhow::Result<u8> {
     // Issue #99: policy resolution is cwd-independent — use the repo root
     // when inside one, otherwise the scan target itself.
-    let root = furet_cli::diff::repo_root()
-        .ok()
+    let repo_root = furet_cli::diff::repo_root().ok();
+    let root = repo_root
+        .clone()
         .unwrap_or_else(|| path.clone().unwrap_or_else(|| PathBuf::from(".")));
     let (policy, _notes) = policy::load(None, &root)?;
+    let scan_root = path.unwrap_or_else(|| PathBuf::from("."));
+    // Issue #156: stale suppressions are checked only on a whole-tree scan
+    // (the repo root, no --exclude); canonicalize to absorb /var symlinks.
+    let suppress_root = repo_root.filter(|r| {
+        excludes.is_empty()
+            && matches!(
+                (r.canonicalize(), scan_root.canonicalize()),
+                (Ok(a), Ok(b)) if a == b
+            )
+    });
     let opts = ScanOptions {
-        root: path.unwrap_or_else(|| PathBuf::from(".")),
+        root: scan_root,
         fail_on: fail_on.map(Severity::from),
         excludes,
         output,
+        suppress_root,
     };
     furet_cli::scan::run(&opts, &policy).map(|c| c as u8)
 }

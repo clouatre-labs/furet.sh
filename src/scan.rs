@@ -22,12 +22,32 @@ pub struct ScanOptions {
     pub fail_on: Option<Severity>,
     pub excludes: Vec<String>,
     pub output: OutputFormat,
+    /// Repo root whose `furet-suppress.toml` is checked for stale entries;
+    /// set only for a whole-tree scan (repo root, no `--exclude`).
+    pub suppress_root: Option<PathBuf>,
 }
 
 /// Run the scan and return the exit code (0 clean, 1 findings at/above
 /// `fail_on`; errors propagate as usage/env errors).
 pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
     let findings = scan_tree(&opts.root, &opts.excludes)?;
+    // Issue #156: only a whole-tree scan sees every finding, so only it can
+    // tell which acceptances are stale. Report only; never filter or gate.
+    if let Some(root) = &opts.suppress_root {
+        match crate::suppress::load(root) {
+            Ok(Some(list)) => {
+                let stale = crate::suppress::stale_entries(&findings, &list);
+                if !stale.is_empty() {
+                    eprintln!(
+                        "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
+                        stale.len()
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("warning: {e}"),
+        }
+    }
     let fail_on = opts.fail_on.unwrap_or(policy.fail_on);
     let report = Report::new(findings);
     emit(&report, opts.output)?;

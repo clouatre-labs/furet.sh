@@ -120,7 +120,7 @@ fn review_corrupt_suppress_file_fails_loudly_with_exit_two() {
 }
 
 #[test]
-fn review_line_drift_invalidates_suppression_and_reports_it_stale() {
+fn review_line_drift_invalidates_suppression_without_stale_warning() {
     // Arrange: record the secret finding, then shift its line by editing
     // lines above it and committing the shift.
     let dir = git_repo_with_branch_secret();
@@ -157,7 +157,8 @@ fn review_line_drift_invalidates_suppression_and_reports_it_stale() {
         .expect("re-run furet review");
     // Assert (inverted semantics, issue #100): the fingerprint is
     // line-inclusive, so the moved finding is NOT suppressed — the gate
-    // fails again (fail closed) and the old entry is reported as stale.
+    // fails again (fail closed). Review findings are diff-scoped, so it
+    // never reports stale entries (issue #156).
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -165,15 +166,57 @@ fn review_line_drift_invalidates_suppression_and_reports_it_stale() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr
-            .contains("1 stale suppression(s) in furet-suppress.toml no longer match any finding"),
-        "stderr: {stderr}"
-    );
+    assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let parsed: serde_json::Value =
         serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
     assert!(parsed.get("suppressed").is_none());
     assert_eq!(parsed["summary"]["total"], 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+const STALE_ENTRY: &str = "[[findings]]\nfingerprint = \"0123456789abcdef\"\n";
+
+#[test]
+fn scan_whole_tree_reports_stale_suppression_without_changing_exit_code() {
+    // Arrange: baseline exit code without a suppress file, then add one
+    // entry matching no finding.
+    let dir = git_repo_with_branch_secret();
+    let baseline = bin()
+        .args(["scan", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run baseline furet scan");
+    fs::write(dir.join("furet-suppress.toml"), STALE_ENTRY).unwrap();
+    // Act: scan the repo root with no --exclude.
+    let out = bin()
+        .args(["scan", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan");
+    // Assert: stale warning on stderr; gate unchanged.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("1 stale suppression(s) in furet-suppress.toml"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(out.status.code(), baseline.status.code());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_with_exclude_skips_stale_suppression_check() {
+    // Arrange: repo with one stale suppress entry.
+    let dir = git_repo_with_branch_secret();
+    fs::write(dir.join("furet-suppress.toml"), STALE_ENTRY).unwrap();
+    // Act: scan the repo root with an --exclude (partial tree).
+    let out = bin()
+        .args(["scan", "--exclude", "fixtures", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan --exclude");
+    // Assert: no stale warning.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
     let _ = fs::remove_dir_all(&dir);
 }

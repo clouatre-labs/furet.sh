@@ -208,19 +208,10 @@ fn review(
     if flags.record {
         suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
     }
+    // Stale entries are reported by a whole-tree `furet scan` (issue #156):
+    // review findings are diff-scoped, so staleness cannot be judged here.
     let (mut findings, suppressed) = match &suppressions {
-        Some(list) => {
-            // Issue #100: report acceptances that no longer match any
-            // finding so stale entries are never silently kept.
-            let stale = suppress::stale_entries(&findings, list);
-            if !stale.is_empty() {
-                eprintln!(
-                    "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
-                    stale.len()
-                );
-            }
-            suppress::apply(findings, list)
-        }
+        Some(list) => suppress::apply(findings, list),
         None => (findings, 0),
     };
     if suppressed > 0 {
