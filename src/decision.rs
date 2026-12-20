@@ -244,6 +244,21 @@ pub struct DecisionAnswers {
     pub finding_decisions: Vec<FindingDecision>,
 }
 
+/// Redact one added line. PEM private-key body lines carry no per-line
+/// marker, so `in_key` tracks BEGIN/END state across a file's added lines:
+/// every line from a `-----BEGIN ... PRIVATE KEY-----` marker through its
+/// END marker becomes `[redacted]`; an unterminated block redacts to the
+/// end of the file. A line holding both markers (a JSON-embedded key)
+/// redacts alone.
+fn redact_added_line(line: &str, in_key: &mut bool) -> String {
+    let has_marker = |kind: &str| line.contains(kind) && line.contains("PRIVATE KEY-----");
+    if *in_key || has_marker("-----BEGIN ") {
+        *in_key = !has_marker("-----END ");
+        return "[redacted]".to_string();
+    }
+    crate::rules::secrets::redact_patterns(line)
+}
+
 /// Build the minimal request state: diff shape (paths, hunk headers, line
 /// counts) plus capped, secret-redacted added lines per file — never raw
 /// file contents. Files whose hunks retain no added lines degrade to the
@@ -273,13 +288,16 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding]) -> Value {
             });
             // Retained added lines: redacted, then byte-capped (4 KiB per
             // file, 32 KiB total). Redaction runs before any capping or
-            // serialization so no secret leaves the process.
+            // serialization; it is best-effort (Layer 0 patterns plus PEM
+            // key blocks), not a privacy boundary: use --no-model for
+            // sensitive repos.
             let mut lines: Vec<String> = Vec::new();
             let mut file_bytes = 0usize;
             let mut truncated = false;
+            let mut in_key = false;
             for hunk in &f.hunks {
                 for line in &hunk.added_lines {
-                    let line = crate::rules::secrets::redact_patterns(line);
+                    let line = redact_added_line(line, &mut in_key);
                     let len = line.len();
                     if file_bytes + len > MAX_BYTES_PER_FILE || total_bytes + len > MAX_BYTES_TOTAL
                     {
@@ -833,6 +851,68 @@ mod tests {
         assert!(!headers.iter().any(|h| h.contains(&pat)));
         assert!(headers.iter().any(|h| h.contains("[redacted]")));
         assert!(headers[0].starts_with("@@ -1 +1 @@"));
+    }
+
+    /// PEM markers and a fake base64 body, built at runtime so no literal
+    /// key block lands in source (secret-scan hooks would flag it).
+    fn pem_parts() -> (String, String, Vec<String>) {
+        let begin = format!("-----BEGIN RSA {}-----", "PRIVATE KEY");
+        let end = format!("-----END RSA {}-----", "PRIVATE KEY");
+        let body = (0..3)
+            .map(|i| format!("MIIC{i}{}", "Qk".repeat(30)))
+            .collect();
+        (begin, end, body)
+    }
+
+    fn hunk(lines: Vec<String>) -> crate::diff::Hunk {
+        crate::diff::Hunk {
+            header: "@@ -0,0 +1 @@".into(),
+            added: lines.len(),
+            removed: 0,
+            added_lines: lines,
+        }
+    }
+
+    #[test]
+    fn build_state_redacts_every_pem_key_body_line() {
+        // Arrange: a terminated key block between two ordinary lines.
+        let (begin, end, body) = pem_parts();
+        let mut lines = vec!["let a = 1;".to_string(), begin];
+        lines.extend(body.iter().cloned());
+        lines.extend([end, "let b = 2;".to_string()]);
+        let file = ChangedFile {
+            path: "keys/id_rsa".into(),
+            hunks: vec![hunk(lines)],
+        };
+        // Act: serialize the full request state, as sent.
+        let state = build_state(&[file], &[]);
+        let sent = state.to_string();
+        // Assert: no body line leaves; context outside the block survives.
+        assert!(body.iter().all(|b| !sent.contains(b.as_str())));
+        let kept = &state["diff"]["files"][0]["added_lines"];
+        assert_eq!(kept[0], "let a = 1;");
+        assert_eq!(kept[6], "let b = 2;");
+    }
+
+    #[test]
+    fn build_state_redacts_unterminated_pem_block_to_end_of_file_only() {
+        // Arrange: BEGIN with no END, body split across two hunks, and a
+        // second file that must not inherit the open-block state.
+        let (begin, _, body) = pem_parts();
+        let key_file = ChangedFile {
+            path: "keys/a.pem".into(),
+            hunks: vec![hunk(vec![begin, body[0].clone()]), hunk(body[1..].to_vec())],
+        };
+        let next_file = ChangedFile {
+            path: "src/b.rs".into(),
+            hunks: vec![hunk(vec!["let c = 3;".to_string()])],
+        };
+        // Act
+        let state = build_state(&[key_file, next_file], &[]);
+        let sent = state.to_string();
+        // Assert
+        assert!(body.iter().all(|b| !sent.contains(b.as_str())));
+        assert_eq!(state["diff"]["files"][1]["added_lines"][0], "let c = 3;");
     }
 
     #[test]
