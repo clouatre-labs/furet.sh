@@ -167,7 +167,6 @@ fn review(
     // defect on an untouched context line is pre-existing, not introduced
     // by this diff. Unreadable or binary files contribute path-only checks.
     let rules = registry();
-    let ctx = furet_cli::rules::load_context(&repo_root);
     let mut findings: Vec<Finding> = Vec::new();
     for f in &files {
         let ranges = f.added_ranges();
@@ -184,17 +183,15 @@ fn review(
             // filter (issue #105): their findings anchor at line 1 and
             // fire whenever the file is part of the diff.
             let whole_file = r.whole_file();
-            findings.extend(
-                r.check_with(&f.path, &content, &ctx)
-                    .into_iter()
-                    .filter(|finding| {
-                        whole_file
-                            || unscoped
-                            || ranges
-                                .iter()
-                                .any(|&(start, end)| finding.line >= start && finding.line <= end)
-                    }),
-            );
+            findings.extend(r.check_with(&f.path, &content, &policy).into_iter().filter(
+                |finding| {
+                    whole_file
+                        || unscoped
+                        || ranges
+                            .iter()
+                            .any(|&(start, end)| finding.line >= start && finding.line <= end)
+                },
+            ));
         }
     }
 

@@ -6,12 +6,13 @@
 
 use crate::decision::{DecisionAnswers, RiskArea};
 use crate::findings::{Finding, Severity};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 /// Review verdict after merging Layer 0 findings with Layer 1 answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Approve,
@@ -27,15 +28,6 @@ impl Verdict {
             Verdict::NeedsHuman => "needs_human",
         }
     }
-
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "approve" => Some(Verdict::Approve),
-            "request_changes" => Some(Verdict::RequestChanges),
-            "needs_human" => Some(Verdict::NeedsHuman),
-            _ => None,
-        }
-    }
 }
 
 impl fmt::Display for Verdict {
@@ -49,7 +41,7 @@ impl fmt::Display for Verdict {
 }
 
 /// Risk-area routing rule (SPEC §8.3 `[risk]`).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RiskRule {
     pub verdict: Verdict,
     pub min_severity: Severity,
@@ -66,189 +58,174 @@ pub struct Policy {
     pub needs_human_threshold: f64,
     /// Per-risk-area verdict routing.
     pub risk: BTreeMap<String, RiskRule>,
+    /// Protected environment names from `[environments]` (`wf/env-mismatch`).
+    pub protected_environments: Vec<String>,
     /// Where this policy was loaded from.
     pub source: String,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        let mut risk = BTreeMap::new();
-        risk.insert(
-            "money".to_string(),
-            RiskRule {
-                verdict: Verdict::RequestChanges,
-                min_severity: Severity::Warning,
-            },
-        );
-        risk.insert(
-            "auth".to_string(),
-            RiskRule {
-                verdict: Verdict::RequestChanges,
-                min_severity: Severity::Warning,
-            },
-        );
+        let rule = RiskRule {
+            verdict: Verdict::RequestChanges,
+            min_severity: Severity::Warning,
+        };
         Self {
             version: 1,
             fail_on: Severity::Issue,
             needs_human_threshold: 0.65,
-            risk,
+            risk: BTreeMap::from([("money".into(), rule.clone()), ("auth".into(), rule)]),
+            protected_environments: Vec::new(),
             source: "built-in defaults".to_string(),
         }
     }
 }
 
-fn severity_from_str(s: &str) -> Option<Severity> {
-    match s {
-        "info" => Some(Severity::Info),
-        "suggestion" => Some(Severity::Suggestion),
-        "warning" => Some(Severity::Warning),
-        "issue" => Some(Severity::Issue),
-        _ => None,
+/// Keys a table does not declare, kept so the loader can warn on them.
+type Unknown = BTreeMap<String, toml::Value>;
+
+/// A well-typed value, or the raw one so the loader warns and falls back (policy v1).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Lenient<T> {
+    Valid(T),
+    Invalid(toml::Value),
+}
+
+/// On-disk `furet.toml`; `[environments]` is strict so a typo cannot disable a rule.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PolicyFile {
+    policy: Option<PolicyMeta>,
+    gate: GateTable,
+    risk: BTreeMap<String, Lenient<RiskTable>>,
+    environments: EnvironmentsTable,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+#[derive(Deserialize)]
+struct PolicyMeta {
+    version: Option<i64>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+#[derive(Deserialize, Default)]
+struct GateTable {
+    fail_on: Option<Lenient<Vec<Lenient<Severity>>>>,
+    needs_human_threshold: Option<Lenient<f64>>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+#[derive(Deserialize)]
+struct RiskTable {
+    #[serde(flatten)]
+    rule: RiskRule,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct EnvironmentsTable {
+    protected: Vec<String>,
+}
+
+fn warn_unknown(warnings: &mut Vec<String>, unknown: Unknown, table: &str) {
+    for key in unknown.into_keys() {
+        warnings.push(format!("unknown key {key:?} in {table}; ignored"));
     }
 }
 
 /// Load the effective policy with precedence (SPEC §16.4): explicit
-/// `--policy` path, then repo-root `furet.toml`, then built-in defaults.
-/// First found wins; no merge semantics. Unknown keys produce warnings;
-/// an unsupported version is an environment error (exit 2).
-/// `repo_root` is the resolved `git rev-parse --show-toplevel` (issue #99)
-/// so a subdirectory invocation still finds the repo-root config.
-pub fn load(
-    explicit: Option<&std::path::Path>,
-    repo_root: &std::path::Path,
-) -> anyhow::Result<(Policy, Vec<String>)> {
-    match explicit {
-        Some(p) => {
-            let text = std::fs::read_to_string(p)
-                .map_err(|e| anyhow::anyhow!("policy file not readable: {}: {e}", p.display()))?;
-            parse_toml(&text, format!("{}", p.display()))
-        }
-        None => {
-            let repo = repo_root.join("furet.toml");
-            if repo.is_file() {
-                let text = std::fs::read_to_string(&repo)?;
-                return parse_toml(&text, "repo furet.toml".to_string());
-            }
-            Ok((Policy::default(), Vec::new()))
-        }
+/// `--policy` path, then repo-root `furet.toml` (`repo_root` is the
+/// resolved `git rev-parse --show-toplevel`, issue #99), then built-in
+/// defaults. First found wins; no merge semantics.
+pub fn load(explicit: Option<&Path>, repo_root: &Path) -> anyhow::Result<(Policy, Vec<String>)> {
+    let (path, source) = match explicit {
+        Some(p) => (p.to_path_buf(), p.display().to_string()),
+        None => (repo_root.join("furet.toml"), "repo furet.toml".to_string()),
+    };
+    if explicit.is_none() && !path.is_file() {
+        return Ok((Policy::default(), Vec::new()));
     }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| anyhow::anyhow!("policy file not readable: {}: {e}", path.display()))?;
+    parse_toml(&text, source)
 }
 
-/// Parse `furet.toml` text into a policy. Unknown keys warn; a version
-/// other than 1 fails hard.
+/// Parse `furet.toml` text into a policy. Unknown keys and invalid
+/// `[gate]`/`[risk]` values warn; a version other than 1 or an invalid
+/// `[environments]` table fails hard.
 pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<String>)> {
+    let file: PolicyFile = toml::from_str(text)?;
     let mut policy = Policy {
         source,
+        protected_environments: file.environments.protected,
         ..Policy::default()
     };
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<String> = file
+        .unknown
+        .into_keys()
+        .map(|k| format!("unknown top-level key {k:?} in policy file; ignored"))
+        .collect();
 
-    let raw: toml::Value = toml::from_str(text)?;
-    let root = raw
-        .as_table()
-        .ok_or_else(|| anyhow::anyhow!("policy file must be a TOML table"))?;
-
-    for key in root.keys() {
-        if !matches!(key.as_str(), "policy" | "gate" | "risk" | "environments") {
-            warnings.push(format!(
-                "unknown top-level key {key:?} in policy file; ignored"
-            ));
-        }
-    }
-
-    if let Some(meta) = root.get("policy").and_then(toml::Value::as_table) {
-        for key in meta.keys() {
-            if key != "version" {
-                warnings.push(format!("unknown key {key:?} in [policy]; ignored"));
-            }
-        }
-        let version = meta.get("version").and_then(toml::Value::as_integer);
-        match version {
+    if let Some(meta) = file.policy {
+        warn_unknown(&mut warnings, meta.unknown, "[policy]");
+        match meta.version {
             Some(1) => {}
-            Some(other) => {
-                anyhow::bail!("unsupported policy version {other}; expected 1");
-            }
-            None => {
-                anyhow::bail!("[policy] version must be an integer; expected 1");
-            }
+            Some(other) => anyhow::bail!("unsupported policy version {other}; expected 1"),
+            None => anyhow::bail!("[policy] version must be an integer; expected 1"),
         }
     }
 
-    if let Some(gate) = root.get("gate").and_then(toml::Value::as_table) {
-        for key in gate.keys() {
-            if !matches!(key.as_str(), "fail_on" | "needs_human_threshold") {
-                warnings.push(format!("unknown key {key:?} in [gate]; ignored"));
-            }
-        }
-        if let Some(severities) = gate.get("fail_on").and_then(toml::Value::as_array) {
+    warn_unknown(&mut warnings, file.gate.unknown, "[gate]");
+    match file.gate.fail_on {
+        Some(Lenient::Valid(severities)) => {
             let mut parsed = Vec::new();
             for v in severities {
-                match v.as_str().and_then(severity_from_str) {
-                    Some(s) => parsed.push(s),
-                    None => warnings.push(format!(
+                match v {
+                    Lenient::Valid(s) => parsed.push(s),
+                    Lenient::Invalid(v) => warnings.push(format!(
                         "unknown severity {} in [gate] fail_on; ignored",
                         v.as_str().unwrap_or("<non-string>")
                     )),
                 }
             }
-            if parsed.is_empty() {
-                warnings.push("[gate] fail_on is empty; using default issue".to_string());
-            } else {
-                parsed.sort();
-                policy.fail_on = parsed[0];
-            }
-        } else if gate.get("fail_on").and_then(toml::Value::as_str).is_some() {
-            // Issue #105: a bare string must not silently fall back to the
-            // default — warn that the key is named so the author fixes it.
-            warnings.push(
-                "[gate] fail_on must be an array of severities, e.g. [\"issue\"]; the bare string was ignored and the default issue applies"
-                    .to_string(),
-            );
-        }
-        if let Some(v) = gate.get("needs_human_threshold") {
-            match v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) {
-                Some(f) if (0.0..=1.0).contains(&f) => policy.needs_human_threshold = f,
-                _ => warnings.push(
-                    "[gate] needs_human_threshold must be a number in [0.0, 1.0]; ignored"
-                        .to_string(),
-                ),
+            match parsed.into_iter().min() {
+                Some(s) => policy.fail_on = s,
+                None => warnings.push("[gate] fail_on is empty; using default issue".to_string()),
             }
         }
+        // Issue #105: never fall back to the default silently.
+        Some(Lenient::Invalid(_)) => warnings.push(
+            "[gate] fail_on must be an array of severities, e.g. [\"issue\"]; the value was ignored and the default issue applies"
+                .to_string(),
+        ),
+        None => {}
+    }
+    match file.gate.needs_human_threshold {
+        Some(Lenient::Valid(f)) if (0.0..=1.0).contains(&f) => policy.needs_human_threshold = f,
+        Some(_) => warnings.push(
+            "[gate] needs_human_threshold must be a number in [0.0, 1.0]; ignored".to_string(),
+        ),
+        None => {}
     }
 
-    if let Some(risk) = root.get("risk").and_then(toml::Value::as_table) {
-        for (area, rule) in risk {
-            let Some(rule_table) = rule.as_table() else {
-                warnings.push(format!("[risk.{area}] must be a table; ignored"));
-                continue;
-            };
-            for key in rule_table.keys() {
-                if !matches!(key.as_str(), "verdict" | "min_severity") {
-                    warnings.push(format!("unknown key {key:?} in [risk.{area}]; ignored"));
-                }
+    for (area, rule) in file.risk {
+        match rule {
+            Lenient::Valid(t) => {
+                warn_unknown(&mut warnings, t.unknown, &format!("[risk.{area}]"));
+                policy.risk.insert(area.trim().to_lowercase(), t.rule);
             }
-            let verdict = rule_table
-                .get("verdict")
-                .and_then(toml::Value::as_str)
-                .and_then(Verdict::parse);
-            let min_severity = rule_table
-                .get("min_severity")
-                .and_then(toml::Value::as_str)
-                .and_then(severity_from_str);
-            match (verdict, min_severity) {
-                (Some(v), Some(s)) => {
-                    policy.risk.insert(
-                        area.trim().to_lowercase(),
-                        RiskRule {
-                            verdict: v,
-                            min_severity: s,
-                        },
-                    );
-                }
-                _ => warnings.push(format!(
-                    "[risk.{area}] needs known verdict and min_severity strings; ignored"
-                )),
+            Lenient::Invalid(v) if !v.is_table() => {
+                warnings.push(format!("[risk.{area}] must be a table; ignored"))
             }
+            Lenient::Invalid(_) => warnings.push(format!(
+                "[risk.{area}] needs known verdict and min_severity strings; ignored"
+            )),
         }
     }
 
@@ -390,10 +367,14 @@ needs_human_threshold = 0.70
 
 [risk]
 money = { verdict = "request_changes", min_severity = "suggestion" }
+
+[environments]
+protected = ["production"]
 "#;
         let (policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(policy.version, 1);
+        assert_eq!(policy.protected_environments, ["production"]);
         assert_eq!(policy.fail_on, Severity::Issue);
         assert!((policy.needs_human_threshold - 0.70).abs() < f64::EPSILON);
         assert_eq!(policy.source, "test");
@@ -405,15 +386,9 @@ money = { verdict = "request_changes", min_severity = "suggestion" }
     #[test]
     fn missing_explicit_file_is_an_error_but_defaults_load_cleanly() {
         // An explicitly requested missing policy file is a usage error.
-        assert!(
-            load(
-                Some(std::path::Path::new("/nonexistent/furet.toml")),
-                std::path::Path::new(".")
-            )
-            .is_err()
-        );
+        assert!(load(Some(Path::new("/nonexistent/furet.toml")), Path::new(".")).is_err());
         // No explicit path (and no config files present) -> built-in defaults.
-        let (policy, warnings) = load(None, std::path::Path::new(".")).unwrap();
+        let (policy, warnings) = load(None, Path::new(".")).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(policy.version, 1);
         assert_eq!(policy.fail_on, Severity::Issue);

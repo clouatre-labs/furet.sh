@@ -4,8 +4,9 @@
 //! GitHub Actions workflow rules: token permissions, untrusted checkout,
 //! and cron schedules that cannot fire as intended.
 
-use super::{Rule, RuleContext, RuleMeta};
+use super::{Rule, RuleMeta};
 use crate::findings::{Confidence, Finding, Origin, Severity};
+use crate::policy::Policy;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -261,9 +262,9 @@ impl Rule for EnvMismatch {
         Vec::new()
     }
 
-    fn check_with(&self, path: &str, content: &str, ctx: &RuleContext) -> Vec<Finding> {
+    fn check_with(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding> {
         // Missing or empty inventory is a no-op, never an error.
-        if ctx.protected_environments.is_empty() {
+        if policy.protected_environments.is_empty() {
             return Vec::new();
         }
         let mut findings = Vec::new();
@@ -277,7 +278,7 @@ impl Rule for EnvMismatch {
             }
         }
         for (name, line) in used {
-            if !ctx.protected_environments.iter().any(|p| p == &name) {
+            if !policy.protected_environments.iter().any(|p| p == &name) {
                 let msg = format!(
                     "environment `{name}` is not declared in the [environments] table of furet.toml; add it to the protected inventory or use a declared environment"
                 );
@@ -291,16 +292,15 @@ impl Rule for EnvMismatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::RuleContext;
 
     #[test]
     fn missing_inventory_yields_no_findings() {
-        // Arrange: a workflow using an undeclared environment, empty context.
+        // Arrange: a workflow using an undeclared environment, default policy.
         let rule = EnvMismatch;
         let content = "jobs:\n  deploy:\n    environment: production\n";
-        let ctx = RuleContext::default();
+        let policy = Policy::default();
         // Act: run with an empty protected list.
-        let findings = rule.check_with("positive.yml", content, &ctx);
+        let findings = rule.check_with("positive.yml", content, &policy);
         // Assert: no-op, never an error.
         assert!(findings.is_empty());
     }
@@ -310,11 +310,12 @@ mod tests {
         // Arrange: block-form environment with a `name:` sub-key, one protected.
         let rule = EnvMismatch;
         let content = "jobs:\n  deploy:\n    environment:\n      name: production\n";
-        let ctx = RuleContext {
+        let policy = Policy {
             protected_environments: vec!["staging".to_string()],
+            ..Policy::default()
         };
         // Act: run against the workflow.
-        let findings = rule.check_with("positive.yml", content, &ctx);
+        let findings = rule.check_with("positive.yml", content, &policy);
         // Assert: the block-form name resolves and fires once.
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, "wf/env-mismatch");
