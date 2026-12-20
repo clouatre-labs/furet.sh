@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{bin, fresh_git_repo, git, git_repo_with_branch_secret};
+use common::{SECRET_LINE, bin, commit_file, fresh_git_repo, git, git_repo_with_branch_secret};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -480,44 +480,39 @@ fn scan_inside_a_repo_skips_gitignored_files_and_keeps_tracked_ones() {
 
 #[test]
 fn review_diff_mode_reports_only_added_lines_not_context_lines() {
-    // Arrange: base has a secret far from any later edit; the branch only
-    // appends clean lines near the end (issue #102: added-lines-only).
-    let dir = std::env::temp_dir().join(format!("furet-context-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".no-hooks")).unwrap();
-    for args in [
-        ["init", "-b", "main"].as_slice(),
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["config", "core.hookspath", ".no-hooks"],
-    ] {
-        git(&dir, args);
-    }
-    // Base: secret on line 1, then 20 clean lines.
-    let mut body = String::from("api_key = \"0123456789abcdef0123456789abc000\"\n");
+    // Arrange: main ends with a secret on line 21; `feat` appends a second
+    // secret on line 22, so the line-21 secret sits right next to the hunk
+    // as unified-diff context (issue #102: added-lines-only; #187: a real
+    // main...feat diff).
+    let dir = fresh_git_repo();
+    let mut body = String::new();
     for i in 1..=20 {
         body.push_str(&format!("clean_{i} = {i}\n"));
     }
-    fs::write(dir.join("code.py"), &body).unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "base"]);
-    // Branch: append one clean line (hunk only touches the tail).
-    fs::write(dir.join("code.py"), format!("{body}clean_21 = 21\n")).unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "feat"]);
+    body.push_str(SECRET_LINE);
+    commit_file(&dir, "code.py", &body);
+    git(&dir, &["checkout", "-b", "feat"]);
+    commit_file(&dir, "code.py", &format!("{body}{SECRET_LINE}"));
     // Act
     let out = bin()
-        .args(["review", "--base", "main", "--no-model"])
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
         .current_dir(&dir)
         .output()
         .expect("run furet review");
-    // Assert: the untouched (context) secret does not fail the diff review.
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "stdout: {}",
-        String::from_utf8_lossy(&out.stdout)
-    );
+    // Assert: only the added line-22 secret is reported; the line-21 secret
+    // is context and stays out.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let lines: Vec<u64> = parsed["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|f| f["rule_id"] == "sec/hardcoded-secret")
+        .map(|f| f["line"].as_u64().expect("line"))
+        .collect();
+    assert_eq!(lines, vec![22], "stdout: {stdout}");
+    assert_eq!(out.status.code(), Some(1));
     let _ = fs::remove_dir_all(&dir);
 }
 
