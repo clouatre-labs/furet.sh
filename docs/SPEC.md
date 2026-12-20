@@ -144,7 +144,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 Transport verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`): Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`.
 
-Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in `state`; the `questions` object contains only question specs because the API rejects extra keys): `needs_human` (noul; `"Should a human reviewer approve this diff before it merges?"`), plus one generated `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`.
+Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in `state`; the `questions` object contains only question specs because the API rejects extra keys): `needs_human` (noul; `"Should a human reviewer approve this diff before it merges?"`), plus one generated `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`. Clef 2 accepts at most 64 questions per request, so with 64 or more findings only `needs_human` is sent and the gate keeps every finding.
 
 `risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
