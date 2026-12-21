@@ -37,10 +37,12 @@ jobs:
         run: |
           echo "${{ runner.tool_cache }}/cargo-fuzz/bin" >> "$GITHUB_PATH"
           cargo install --root "${{ runner.tool_cache }}/cargo-fuzz" --version "$CARGO_FUZZ_VERSION" cargo-fuzz --locked
+      # rust-toolchain.toml pins stable; cargo-fuzz needs nightly (-Zsanitizer),
+      # so invoke it via the +nightly proxy explicitly.
       - name: Build fuzz targets
-        run: cargo fuzz build
+        run: cargo +nightly fuzz build
       - name: Run fuzz target
-        run: cargo fuzz run parse_diff -- -max_total_time=120 -timeout=10
+        run: cargo +nightly fuzz run parse_diff -- -max_total_time=120 -timeout=10
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
