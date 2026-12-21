@@ -17,7 +17,7 @@ jobs:
     name: Lint Commits
     permissions:
       contents: read
-    uses: clouatre-labs/.github/.github/workflows/lint-commits.yml@9a9ccd89bf7ec4176499cee2cad20750e9c54af7 # main
+    uses: clouatre-labs/.github/.github/workflows/lint-commits.yml@7a7a6228ed9a0b7e02313279c1d20272f8f662c2 # main
     with:
       base-sha: ${{ github.event.pull_request.base.sha }}
       head-sha: ${{ github.event.pull_request.head.sha }}
@@ -29,7 +29,7 @@ jobs:
     name: Security Result
     permissions:
       contents: read
-    uses: clouatre-labs/.github/.github/workflows/security-lint.yml@9a9ccd89bf7ec4176499cee2cad20750e9c54af7 # main
+    uses: clouatre-labs/.github/.github/workflows/security-lint.yml@7a7a6228ed9a0b7e02313279c1d20272f8f662c2 # main
     with:
       label: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
       cargo-deny: true
