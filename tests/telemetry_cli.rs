@@ -59,7 +59,21 @@ fn review_appends_one_jsonl_row_to_the_state_log() {
     assert_eq!(row["decision_layer_reason"], "--no-model");
     assert!(row["findings"]["issue"].as_u64().unwrap() >= 1);
     assert_eq!(row["fail_on"], "issue");
-    assert_eq!(row["version"], "0.5.1");
+    // The row must carry the binary's own version; correlate against
+    // --version instead of pinning a literal that every release bump
+    // would invalidate (found by the 0.5.2 bump PR CI).
+    let version_out = bin()
+        .args(["--version"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet --version");
+    let binary_version = String::from_utf8_lossy(&version_out.stdout)
+        .trim()
+        .rsplit(' ')
+        .next()
+        .expect("version token")
+        .to_string();
+    assert_eq!(row["version"], binary_version);
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&state);
 }
