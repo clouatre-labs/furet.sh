@@ -12,6 +12,7 @@ use furet_cli::policy::{self, Verdict};
 use furet_cli::report::{Layer1Outcome, OutputFormat, Report, print_stdout};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
+use furet_cli::telemetry::{self, RunRow};
 use std::path::PathBuf;
 
 /// Arguments for the `review` subcommand.
@@ -48,11 +49,29 @@ pub(crate) struct ReviewArgs {
 
 /// Dispatch the `review` subcommand.
 pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
+    // Telemetry (issue #203): one best-effort JSONL row per run. The row is
+    // stamped at run start, filled by the flow below as values become known,
+    // and appended once the outcome exists. Appending is silent and cannot
+    // alter the exit code, findings, stdout, or stderr.
+    let mut row = RunRow::new(args.base.as_deref());
+    let result = review(args, &mut row);
+    row.exit_code = match &result {
+        Ok(code) => *code,
+        Err(_) => 2, // environment error surfaces as exit 2 via main
+    };
+    telemetry::append_row(&row);
+    result
+}
+
+/// Review flow: resolve the repo, apply Layer 0 rules, optionally Layer 1,
+/// gate, render, and return the gate exit code while filling the telemetry row.
+fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // Fail-closed targeting (issue #99): resolve the repo root once; a
     // failure here is an environment error (exit 2 via main), never a
     // findings verdict. `--base` values starting with '-' are rejected
     // before any git invocation so they cannot inject diff options.
     let repo_root = diff::repo_root()?;
+    row.repo = telemetry::repo_slug(&repo_root);
     if let Some(b) = args.base.as_deref()
         && b.starts_with('-')
     {
@@ -177,6 +196,19 @@ pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
     if args.output == OutputFormat::Text {
         print_stdout(&format!("{}\n", layer.header()));
     }
+    // Record which decision layer ran for the telemetry row; the reason is
+    // the skip cause or the failure warning (never credentials).
+    match &layer {
+        DecisionLayer::Active(_) => row.decision_layer = "on",
+        DecisionLayer::Skipped(reason) => {
+            row.decision_layer = "skipped";
+            row.decision_layer_reason = Some((*reason).to_string());
+        }
+        DecisionLayer::Failed(warning) => {
+            row.decision_layer = "failed";
+            row.decision_layer_reason = Some(warning.clone());
+        }
+    }
     if let DecisionLayer::Failed(warning) = &layer {
         // A failed decision call is not a genuine skip: surface the
         // reason on stderr as well (issue #105).
@@ -219,6 +251,8 @@ pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
     }
     let fail_on = args.fail_on.unwrap_or(policy.fail_on);
     let severity_breach = report.findings.iter().any(|f| f.severity >= fail_on);
+    row.fail_on = fail_on.as_str().to_string();
+    row.findings = telemetry::findings_counts(&report.findings);
     Ok(gate_exit(verdict, severity_breach))
 }
 
