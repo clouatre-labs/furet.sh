@@ -28,5 +28,14 @@ pkg-fmt = "tgz"
 pkg-url = "{ repo }/releases/download/v{ version }/furet-{ version }-{ target }{ archive-suffix }"
 bin-dir = "furet-{ target }/furet"
 
+# Sized for speed: "s" keeps vectorization and inlining on the serde hot path
+# (unlike "z"); unwind preserves the Rust panic exit code (101). Measured
+# 2026-12-21: raw 7.44 to 3.6 MB, shipped tar.gz 2.99 to ~1.5 MB.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
 [profile.ci]
 inherits = "dev"
