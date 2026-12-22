@@ -23,6 +23,8 @@ pub mod rules;
 pub mod scan;
 #[doc(hidden)]
 pub mod suppress;
+#[doc(hidden)]
+pub mod telemetry;
 
 #[doc(hidden)]
 /// Minimum tree size to trigger `hygiene/oversize-file` (lines).
