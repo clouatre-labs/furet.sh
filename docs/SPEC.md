@@ -107,6 +107,8 @@ fixtures/            # eval corpus: files + expected findings
 tests/               # CLI and fixture-gate tests
 ```
 
+Release profile (`Cargo.toml`): `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`; panic strategy stays `unwind` so a panic keeps the Rust exit code 101 and §9's table stays authoritative. Rationale, measured 2026-12-21 (same recipe as hwo): shipped tar.gz archive 2.99 to 1.71 MB (-43%; raw binary 7.44 to 3.61 MB, gzip already compresses most of the stock size away); `scan fixtures` 18.7 to 18.9 ms, `review --base` 17.5 to 17.3 ms, `--version` 2.1 to 1.7 ms, i.e. timing parity. `"z"` ties `"s"` here but suppresses loop vectorization and inlining, a measured 10-35% regression risk on serde-heavy paths elsewhere; `panic = "abort"` was rejected on exit-code semantics, not size.
+
 ## 7. Layer 0 — Deterministic findings engine
 
 ### 7.1 Finding type
