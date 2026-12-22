@@ -458,6 +458,120 @@ fn review_rejects_base_starting_with_dash_before_any_git_invocation() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Write a repo-root furet.toml with a [risk.money] rule (TOML shape per
+/// the doc example at src/policy.rs) and return a repo whose `feat` branch
+/// carries the triggering fixture.
+fn money_risk_repo(verdict: &str, min_severity: &str) -> PathBuf {
+    let dir = fresh_git_repo();
+    git(&dir, &["checkout", "-b", "feat"]);
+    // Fixture: `payment` in the path classifies the change as risk_area
+    // "money" (src/decision.rs MONEY_TERMS). The added line matches the
+    // parse/fail-open-cast rule (src/rules/parsing.rs: PARSE_CALL +
+    // CAST_FALLBACK, no silent-default/?? pattern), which emits a
+    // Severity::Suggestion finding on payment.ts:1.
+    commit_file(
+        &dir,
+        "payment.ts",
+        "const amount = parseInt(raw) as number unwrap_or(0);\n",
+    );
+    let toml = format!(
+        "[policy]\nversion = 1\n\n[risk.money]\nverdict = \"{verdict}\"\nmin_severity = \"{min_severity}\"\n"
+    );
+    fs::write(dir.join("furet.toml"), toml).unwrap();
+    dir
+}
+
+#[test]
+fn review_needs_human_risk_rule_forces_exit_one_at_every_fail_on_level() {
+    // Fixture provenance: parse/fail-open-cast emits a Suggestion finding in
+    // payment.ts (risk_area money via the path token "payment"); the rule
+    // threshold (min_severity = "suggestion") is met, so the verdict-forced
+    // exit contract (src/review.rs gate_exit) is exercised, not a severity
+    // breach, at every --fail-on level (issue #205).
+    for fail_on in ["info", "suggestion", "warning", "issue"] {
+        // Arrange: money-area fixture + [risk.money] needs_human rule whose
+        // threshold the Suggestion finding satisfies.
+        let dir = money_risk_repo("needs_human", "suggestion");
+        // Act: review once per --fail-on level.
+        let out = bin()
+            .args([
+                "review",
+                "--base",
+                "main",
+                "--no-model",
+                "--fail-on",
+                fail_on,
+            ])
+            .current_dir(&dir)
+            .output()
+            .expect("run furet review --fail-on");
+        // Assert: the needs_human verdict forces exit 1 regardless of
+        // --fail-on, including the suggestion-only finding under
+        // --fail-on issue (the issue's exact scenario).
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "--fail-on {fail_on}: stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn review_request_changes_risk_rule_forces_exit_one_under_no_model() {
+    // Fixture provenance: same payment.ts fixture (parse/fail-open-cast,
+    // Severity::Suggestion, risk_area money); rule verdict request_changes
+    // with min_severity met by the finding.
+    // Arrange
+    let dir = money_risk_repo("request_changes", "suggestion");
+    // Act
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: request_changes forces exit 1 through the review flow.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_risk_rule_below_threshold_leaves_exit_zero() {
+    // Edge case: rule min_severity "warning" sits above the only produced
+    // severity (Suggestion), so the rule never fires; with --fail-on issue
+    // there is also no severity breach, proving the threshold — not the
+    // rule's presence — drives the verdict (issue #205).
+    // Arrange
+    let dir = money_risk_repo("needs_human", "warning");
+    // Act
+    let out = bin()
+        .args([
+            "review",
+            "--base",
+            "main",
+            "--no-model",
+            "--fail-on",
+            "issue",
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn review_outside_a_git_repo_exits_two_not_one() {
     // Arrange: a plain temp directory, no git repo.
