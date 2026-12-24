@@ -262,6 +262,20 @@ Zero configuration for the default experience. Optional files:
 
 Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
+### 10.1 Telemetry run log
+
+Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/state}/furet/<hostname>.jsonl` (best-effort: a logging failure never changes the exit code, findings, stdout, or stderr). The row's serialized key order is fixed by the field declaration order:
+
+- `timestamp`: ISO-8601 UTC wall-clock time of run start.
+- `ts`: Unix seconds of run start.
+- `repo`, `base`: `owner/name` from the origin remote (null when absent) and the reviewed base ref (null when unset).
+- `exit_code`: the run's gate exit code (2 for environment errors).
+- `decision_layer`: `on` | `skipped` | `failed`; `decision_layer_reason` explains skips.
+- `findings`: per-severity counts (`info`, `suggestion`, `warning`, `issue`).
+- `fail_on`: the applied gate severity.
+- `version`: the furet version that wrote the row.
+- `duration_ms`: milliseconds from process start (`mark_start()` in `main`) to the row's append; `0` when the start instant was never stamped. Because the stamp precedes argument parsing, exit-2 environment-error rows carry a duration too.
+
 ## 11. Integration
 
 - **Pre-commit:** `furet review --staged --fail-on issue`
