@@ -58,6 +58,11 @@ fn review_appends_one_jsonl_row_to_the_state_log() {
     assert_eq!(row["decision_layer"], "skipped");
     assert_eq!(row["decision_layer_reason"], "--no-model");
     assert!(row["findings"]["issue"].as_u64().unwrap() >= 1);
+    assert!(row["version"].is_string());
+    assert!(
+        row["duration_ms"].is_u64(),
+        "duration_ms must be a non-negative integer"
+    );
     assert_eq!(row["fail_on"], "issue");
     // The row must carry the binary's own version; correlate against
     // --version instead of pinning a literal that every release bump

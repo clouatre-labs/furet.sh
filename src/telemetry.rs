@@ -18,7 +18,21 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::OnceLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Process start instant, set once by [`mark_start`] from `main`.
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Record the process start instant; repeat calls are ignored.
+pub fn mark_start() {
+    let _ = START.set(Instant::now());
+}
+
+/// Milliseconds elapsed since [`mark_start`]; 0 if start was never stamped.
+pub fn duration_ms() -> u64 {
+    START.get().map_or(0, |t| t.elapsed().as_millis() as u64)
+}
 
 /// Findings counts per severity, in the row's key order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -43,6 +57,8 @@ pub struct RunRow {
     pub findings: Findings,
     pub fail_on: String,
     pub version: String,
+    /// Milliseconds from process start to row append.
+    pub duration_ms: u64,
 }
 
 impl RunRow {
@@ -64,6 +80,7 @@ impl RunRow {
             findings: Findings::default(),
             fail_on: Severity::Issue.as_str().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            duration_ms: 0,
         }
     }
 }
@@ -259,6 +276,7 @@ mod tests {
             "\"findings\":",
             "\"fail_on\":",
             "\"version\":",
+            "\"duration_ms\":",
         ];
         let mut cursor = 0;
         for key in keys {
@@ -267,6 +285,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {key} in order: {line}"));
             cursor += at + key.len();
         }
+    }
+
+    #[test]
+    fn run_row_new_defaults_duration_ms_to_zero() {
+        // Arrange + Act: a fresh row with no duration stamped.
+        let run_row = RunRow::new(None);
+        // Assert: duration_ms defaults to 0.
+        assert_eq!(run_row.duration_ms, 0);
     }
 
     #[test]

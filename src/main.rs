@@ -74,6 +74,7 @@ enum RulesCommand {
 }
 
 fn main() -> ExitCode {
+    furet_cli::telemetry::mark_start();
     let cli = Cli::parse();
     match run(cli) {
         std::result::Result::Ok(code) => ExitCode::from(code),

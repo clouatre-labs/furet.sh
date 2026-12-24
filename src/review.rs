@@ -59,6 +59,7 @@ pub(crate) fn run(args: ReviewArgs) -> anyhow::Result<u8> {
         Ok(code) => *code,
         Err(_) => 2, // environment error surfaces as exit 2 via main
     };
+    row.duration_ms = telemetry::duration_ms();
     telemetry::append_row(&row);
     result
 }

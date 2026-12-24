@@ -96,7 +96,7 @@ Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` 
   ```
 
 - **`furet-suppress.toml`** (optional): accepted findings for `review`; `furet review --record` adds the run's findings, and later runs filter them out, counting them in the JSON `suppressed` field and the SARIF run property `suppressed`. `sec/hardcoded-secret` findings are never recorded or suppressed: remove the secret and rotate it (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
-- **Run log** (always on, best-effort): every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/state}/furet/<hostname>.jsonl` with `timestamp`, `ts`, `repo`, `base`, `exit_code`, `decision_layer` (`on`/`skipped`/`failed`), `decision_layer_reason`, per-severity `findings`, `fail_on`, and `version`; a logging failure never changes the run's exit code, findings, or stdout.
+- **Run log** (always on, best-effort): every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/state}/furet/<hostname>.jsonl` with `timestamp`, `ts`, `repo`, `base`, `exit_code`, `decision_layer` (`on`/`skipped`/`failed`), `decision_layer_reason`, per-severity `findings`, `fail_on`, `version`, and `duration_ms` (milliseconds from process start to the row's append, so exit-2 environment-error rows carry a duration too); a logging failure never changes the run's exit code, findings, or stdout.
 
 ## CI self-scan
 
