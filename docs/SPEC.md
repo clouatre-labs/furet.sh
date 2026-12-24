@@ -113,12 +113,13 @@ src/
 │   └── gate.rs      # gate tests (cfg(test))
 ├── report.rs        # text/JSON/SARIF renderers
 ├── scan.rs          # whole-tree scan
-└── suppress.rs      # furet-suppress.toml acceptance tracking
+├── suppress.rs      # furet-suppress.toml acceptance tracking
+└── telemetry.rs     # JSONL run log in the XDG state dir (best-effort)
 fixtures/            # eval corpus: files + expected findings
 tests/               # CLI and fixture-gate tests
 ```
 
-Release profile (`Cargo.toml`): `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`; panic strategy stays `unwind` so a panic keeps the Rust exit code 101 and §9's table stays authoritative. Rationale, measured 2026-12-21 (same recipe as hwo): shipped tar.gz archive 2.99 to 1.71 MB (-43%; raw binary 7.44 to 3.61 MB, gzip already compresses most of the stock size away); `scan fixtures` 18.7 to 18.9 ms, `review --base` 17.5 to 17.3 ms, `--version` 2.1 to 1.7 ms, i.e. timing parity. `"z"` ties `"s"` here but suppresses loop vectorization and inlining, a measured 10-35% regression risk on serde-heavy paths elsewhere; `panic = "abort"` was rejected on exit-code semantics, not size.
+Release profile (`Cargo.toml`): `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`; panic strategy stays `unwind` so a panic keeps the Rust exit code 101 and §9's table stays authoritative. Rationale, measured 2026-12-21 (same recipe as hwo): shipped tar.gz archive 2.99 to 1.8 MB (-40%; v0.5.1 aarch64-apple-darwin asset 1.79 MB, 2026-12-22; raw binary 7.44 to 3.61 MB, gzip already compresses most of the stock size away); `scan fixtures` 18.7 to 18.9 ms, `review --base` 17.5 to 17.3 ms, `--version` 2.1 to 1.7 ms, i.e. timing parity. `"z"` ties `"s"` here but suppresses loop vectorization and inlining, a measured 10-35% regression risk on serde-heavy paths elsewhere; `panic = "abort"` was rejected on exit-code semantics, not size.
 
 ## 7. Layer 0 — Deterministic findings engine
 
@@ -158,6 +159,8 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 ### 8.2 Request sketch
 
 Transport verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`): Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`.
+
+Sister implementation: hwo (`clouatre-labs/hwo`, `src/clef/`) runs the same protocol as a superset (three model selectors, images, retries, spec validation); this client is a deliberate minimal copy (clef-2 only, one call, no retry). A shared crate was evaluated 2026-12-24 and rejected: the duplicated surface is ~250 lines of stable protocol, less than the release pipeline a crate would add. Protocol-level facts and fixes (endpoint, envelope, caps, provider error codes, e.g. the slash-in-choice-ID rejection, cloudflare/ai#702) apply to both repos; mirror them.
 
 Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in `state`; the `questions` object contains only question specs because the API rejects extra keys): `needs_human` (noul; `"Should a human reviewer approve this diff before it merges?"`), plus one generated `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`. Clef 2 accepts at most 64 questions per request, so with 64 or more findings only `needs_human` is sent and the gate keeps every finding.
 
