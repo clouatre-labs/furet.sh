@@ -89,7 +89,10 @@ src/
 ├── main.rs          # CLI (clap derive)
 ├── review.rs        # `review` subcommand (bin module)
 ├── lib.rs           # library root (internal, not a stable API)
-├── diff.rs          # git plumbing: unified diff parsing
+├── diff/            # git plumbing: unified diff parsing
+│   ├── mod.rs       # changed-file listing, repo root, file content
+│   ├── parse.rs     # `--name-status -z` and `+++ ` path parsing
+│   └── unified.rs   # unified diff text -> ChangedFile/hunks
 ├── findings.rs      # Finding type, severity, confidence
 ├── rules/           # Layer 0: one module per rule family
 │   ├── mod.rs       # registry; rules read [environments] from the loaded Policy
@@ -98,8 +101,16 @@ src/
 │   ├── workflow.rs  # permissions, env, cron
 │   ├── parsing.rs   # fail-open casts, permissive defaults
 │   └── numeric.rs   # constant sanity, percent bounds
-├── decision.rs      # Layer 1: Clef 2 client + deterministic risk_area
-├── policy.rs        # policy table load + verdict gate
+├── decision/        # Layer 1: Clef 2 client + deterministic risk_area
+│   ├── mod.rs       # credentials, wording version, re-exports
+│   ├── classify.rs  # DecisionLayer + deterministic risk_area
+│   ├── client.rs    # Clef 2 HTTP call, answer parsing, redaction
+│   ├── state.rs     # capped redacted request-state builder
+│   └── questions.rs # question envelope per SPEC §8.2
+├── policy/          # policy table load + verdict gate
+│   ├── mod.rs       # Verdict, Policy, gate
+│   ├── parse.rs     # furet.toml loading/parsing
+│   └── gate.rs      # gate tests (cfg(test))
 ├── report.rs        # text/JSON/SARIF renderers
 ├── scan.rs          # whole-tree scan
 └── suppress.rs      # furet-suppress.toml acceptance tracking
@@ -177,7 +188,7 @@ Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus 
 
 - No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` → Layer 0 only. The report prints `decision layer: skipped (no key)`; `--no-model` and a run with no findings print `skipped (--no-model)` and `skipped (no findings)`. Supported mode, not an error.
 - Decision call fails or times out (10 s hard limit), or returns a malformed answer (a `needs_human` probability that is not a number in [0, 1], or an unknown per-finding choice) → same as no-key mode with a warning line. No retries, no fallback chain.
-- Cloudflare is the only Layer 1 provider at launch; the client is one module (`src/decision.rs`), so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
+- Cloudflare is the only Layer 1 provider at launch; the client is one module (`src/decision/client.rs`), so a second provider is a contained change. Open-weight Clef models (Apache-2.0) are the escape hatch.
 
 ## 9. CLI reference
 
@@ -285,7 +296,7 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 
 ## 12. Security, privacy, supply chain
 
-- Layer 0 is local-only by construction: no network code in `rules/`, `diff.rs`, or `report.rs`; enforced by the offline test suite.
+- Layer 0 is local-only by construction: no network code in `rules/`, `diff/`, or `report.rs`; enforced by the offline test suite.
 - Layer 1 sends the diff to Cloudflare Workers AI under zero data retention. The report header states which layer saw what.
 - Secret redaction on diff assembly, byte caps before any send. Redaction is best-effort (Layer 0 patterns plus PEM private-key blocks), not a privacy boundary: secrets the patterns miss (JSON-embedded, unquoted YAML, `.env` values) pass verbatim; use `--no-model` for sensitive repos.
 - Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories licenses` in CI (deny.toml), self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
