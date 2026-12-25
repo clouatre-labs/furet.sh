@@ -82,8 +82,6 @@ records of known recall gaps, not silent passes.
 | `parse/fail-open-cast/corpus-p6-except-return-max.py` | parse/fail-open-cast | caught (bare except returning a 5+-digit default, issue #118) |
 | `parse/fail-open-cast/corpus-p6-except-rethrow.py` | parse/fail-open-cast | missed (except re-raises: fail-closed, negative case) |
 | `parse/unknown-to-permissive/corpus-p5-wildcard-disabled.tsx` | parse/unknown-to-permissive | missed (TSX wildcard arm fails closed: negative case) |
-| sweep `p5 .tsx` | parse/fail-open-cast | caught (`corpus-p5-parseint-or-max.tsx`, issue #118) |
-| sweep `p6 .py` | parse/fail-open-cast | caught (`corpus-p6-except-return-max.py`, issue #118) |
 | sweep `p7` (not landed) | — | unmapped (remaining parse-sweep variant from the 26-variant corpus: triage, issue #118) |
 | `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |

@@ -98,7 +98,7 @@ src/
 │   ├── mod.rs       # registry; rules read [environments] from the loaded Policy
 │   ├── hygiene.rs   # size, generated files
 │   ├── secrets.rs   # secret and token patterns
-│   ├── workflow.rs  # permissions, env, cron
+│   ├── workflow/    # permissions, env, cron (one module per rule)
 │   ├── parsing.rs   # fail-open casts, permissive defaults
 │   └── numeric.rs   # constant sanity, percent bounds
 ├── decision/        # Layer 1: Clef 2 client + deterministic risk_area
