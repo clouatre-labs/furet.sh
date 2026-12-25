@@ -223,6 +223,7 @@ furet rules list             List rule IDs, severities, confidence, and descript
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
 | 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
 | 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, an unparseable diff header, an invalid `furet.toml`, or a corrupt `furet-suppress.toml` on `review` (fail-closed targeting never yields a findings verdict) |
+| 101 | Rust panic — panic strategy stays `unwind` (§12); a panic keeps the Rust exit code 101 and is a bug, never a normal verdict |
 
 ### Report format (text)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Policy and risk-rule tests split from tests/cli.rs (issue #208).
+//! Policy and risk-rule tests split from tests/cli.rs (issue #209).
 
 use crate::common::{bin, commit_file, fresh_git_repo, git};
 use std::fs;

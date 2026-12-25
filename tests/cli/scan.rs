@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Scan-targeting and scan-exit tests split from tests/cli.rs (issue #208).
+//! Scan-targeting and scan-exit tests split from tests/cli.rs (issue #209).
 
 use crate::common::{bin, fresh_git_repo, git};
 use crate::fixtures_dir;

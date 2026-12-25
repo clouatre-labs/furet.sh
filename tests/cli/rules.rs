@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Rule-behavior review tests split from tests/cli.rs (issue #208).
+//! Rule-behavior review tests split from tests/cli.rs (issue #209).
 
 use crate::common::{fresh_git_repo, git};
 use crate::review_staged_json;
