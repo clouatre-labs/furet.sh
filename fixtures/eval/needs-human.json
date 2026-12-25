@@ -2,6 +2,7 @@
   "name": "needs-human",
   "wording_version": 2,
   "risk_area": "none",
+    "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -7,3 +8,4 @@"],"added_lines":["transfer(order)"]}]},
   "findings": [
     {
       "rule_id": "pay/idempotency-key",

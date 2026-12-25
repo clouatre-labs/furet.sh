@@ -2,6 +2,7 @@
   "name": "malformed-finding",
   "wording_version": 2,
   "risk_area": "none",
+    "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -42,3 +43,4 @@"],"added_lines":["charge(order)"]}]},
   "findings": [
     {
       "rule_id": "pay/idempotency-key",
@@ -17,6 +18,6 @@
     "finding_0": {"type": "noul", "noul": 0.9}
   },
   "expected": {
-    "error": "finding_0 answer missing choice"
+    "error": "finding_0 answer: missing field `choice`"
   }
 }

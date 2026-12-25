@@ -2,6 +2,7 @@
   "name": "approve-minimal",
   "wording_version": 2,
   "risk_area": "none",
+    "diff_state": {"files":[{"path":"src/generated.rs","added":1,"removed":0,"hunks":["@@ -1,3 +1,4 @@"],"added_lines":["// generated banner"]}]},
   "findings": [
     {
       "rule_id": "hygiene/oversize-file",

@@ -2,6 +2,7 @@
   "name": "request-changes-money",
   "wording_version": 2,
   "risk_area": "money",
+    "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -42,3 +43,4 @@"],"added_lines":["charge(order)"]}]},
   "findings": [
     {
       "rule_id": "pay/idempotency-key",
