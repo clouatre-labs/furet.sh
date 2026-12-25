@@ -156,6 +156,7 @@ mod tests {
                 added: lines.len(),
                 removed: 0,
                 added_lines: lines.iter().map(|s| (*s).to_string()).collect(),
+                removed_lines: Vec::new(),
             }],
         };
 
@@ -232,6 +233,7 @@ mod tests {
                 added: lines.len(),
                 removed: 0,
                 added_lines: lines.iter().map(|s| (*s).to_string()).collect(),
+                removed_lines: Vec::new(),
             }],
         };
 

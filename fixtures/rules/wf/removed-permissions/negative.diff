@@ -1,0 +1,10 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -3,4 +3,4 @@
+     runs-on: ubuntu-latest
+-    permissions:
+-      pull-requests: write
++    permissions:
++      pull-requests: write
+     steps:

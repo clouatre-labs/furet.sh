@@ -1,0 +1,10 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -4,6 +4,3 @@
+   ci:
+     runs-on: ubuntu-latest
+-    # permissions:
+-    #   pull-requests: write
+-    timeout-minutes: 10
+     steps:

@@ -9,6 +9,7 @@ pub mod parsing;
 pub mod secrets;
 pub mod workflow;
 
+use crate::diff::ChangedFile;
 use crate::findings::{Confidence, Finding, Origin, Severity};
 use crate::policy::Policy;
 
@@ -51,6 +52,14 @@ pub trait Rule: Sync {
     /// Run the rule against one file's content with the loaded policy
     /// (only `wf/env-mismatch` reads it, for `[environments]`).
     fn check(&self, path: &str, content: &str, policy: &Policy) -> Vec<Finding>;
+    /// Run the rule against the parsed diff for one changed file
+    /// (diff-mode removal evidence). Default: no findings, so existing
+    /// rules are unaffected. Rules never see raw diff text: the harness
+    /// and `review` perform the parsing, rules stay pure. `removed_lines`
+    /// stays internal here and is never serialized into any payload.
+    fn check_diff(&self, _path: &str, _diff: &[ChangedFile]) -> Vec<Finding> {
+        Vec::new()
+    }
     /// Whether findings are file-level (issue #105): such rules are
     /// exempt from the diff-mode added-lines filter. File-level today:
     /// `hygiene/*` (anchored at line 1), `wf/missing-permission` and
@@ -69,6 +78,7 @@ pub fn registry() -> Vec<Box<dyn Rule>> {
         Box::new(workflow::PullRequestTarget),
         Box::new(workflow::CronWindow),
         Box::new(workflow::EnvMismatch),
+        Box::new(workflow::RemovedPermissions),
         Box::new(secrets::HardcodedSecret),
         Box::new(parsing::FailOpenCast),
         Box::new(parsing::UnknownToPermissive),

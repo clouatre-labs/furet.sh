@@ -120,6 +120,7 @@ mod tests {
                 added: 4,
                 removed: 1,
                 added_lines: vec!["let x = 1;".into()],
+                removed_lines: Vec::new(),
             }],
         }];
         let findings = vec![Finding {
@@ -170,6 +171,7 @@ mod tests {
                     "api_key = \"value\"".replace("value", &secret_line),
                     "let y = 2;".into(),
                 ],
+                removed_lines: Vec::new(),
             }],
         }];
         let state = build_state(&files, &[], RiskArea::None);
@@ -196,6 +198,7 @@ mod tests {
                 added: 100,
                 removed: 0,
                 added_lines: many,
+                removed_lines: Vec::new(),
             }],
         }];
         let state = build_state(&big, &[], RiskArea::None);
@@ -219,6 +222,7 @@ mod tests {
                 added: 0,
                 removed: 2,
                 added_lines: Vec::new(),
+                removed_lines: vec!["old a".into(), "old b".into()],
             }],
         }];
         let state = build_state(&files, &[], RiskArea::None);
@@ -226,6 +230,34 @@ mod tests {
         assert!(entry.get("added_lines").is_none());
         assert_eq!(entry["removed"], 2);
         assert_eq!(state["diff"]["truncated"], false);
+    }
+
+    #[test]
+    fn build_state_never_serializes_removed_lines() {
+        // removed_lines stays internal to rule invocation: no removed-line
+        // text and no `removed_lines` key may leak into the payload.
+        let files = vec![ChangedFile {
+            path: ".github/workflows/w.yml".into(),
+            hunks: vec![crate::diff::Hunk {
+                header: "@@ -3,2 +3,0 @@".into(),
+                added: 0,
+                removed: 2,
+                added_lines: Vec::new(),
+                removed_lines: vec![
+                    "    permissions:".to_string(),
+                    "      pull-requests: write".to_string(),
+                ],
+            }],
+        }];
+        // Act
+        let state = build_state(&files, &[], RiskArea::None);
+        let payload = serde_json::to_string(&state).unwrap();
+        // Assert
+        assert!(!payload.contains("removed_lines"), "payload: {payload}");
+        assert!(
+            !payload.contains("pull-requests: write"),
+            "payload: {payload}"
+        );
     }
 
     #[test]
@@ -252,6 +284,7 @@ mod tests {
                 added: 1,
                 removed: 0,
                 added_lines: vec!["let x = 1;".to_string()],
+                removed_lines: Vec::new(),
             }],
         };
         // Act
@@ -285,6 +318,7 @@ mod tests {
             added: lines.len(),
             removed: 0,
             added_lines: lines,
+            removed_lines: Vec::new(),
         }
     }
 

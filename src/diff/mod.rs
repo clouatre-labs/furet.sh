@@ -29,6 +29,10 @@ pub struct Hunk {
     /// Added-line text with the diff prefix stripped (redacted and
     /// byte-capped before any payload leaves the process).
     pub added_lines: Vec<String>,
+    /// Removed-line text with the diff prefix stripped. Internal to rule
+    /// invocation (`Rule::check_diff`); never serialized into any
+    /// decision/state payload.
+    pub removed_lines: Vec<String>,
 }
 
 impl ChangedFile {
