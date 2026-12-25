@@ -145,10 +145,10 @@ On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR he
 
 ## Rules
 
-Eleven rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
+Twelve rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
 
 - **`hygiene/`**: oversize and generated files
-- **`wf/`**: GitHub Actions workflow security and hygiene
+- **`wf/`**: GitHub Actions workflow security and hygiene, including removal of permissions blocks in diffs
 - **`sec/`**: secret and token detection, output redacted
 - **`parse/`**: fail-open parsing and permissive defaults
 - **`num/`**: numeric pitfalls

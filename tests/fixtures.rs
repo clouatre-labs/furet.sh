@@ -16,6 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use furet_cli::diff::parse_unified_diff;
 use furet_cli::policy::{Policy, parse_toml};
 use furet_cli::rules::registry;
 
@@ -101,6 +102,7 @@ fn every_fixture_dir_matches_expected_findings() {
                 p.is_file()
                     && p.file_name() != Some(std::ffi::OsStr::new("expected.json"))
                     && p.file_name() != Some(std::ffi::OsStr::new("furet.toml"))
+                    && p.extension() != Some(std::ffi::OsStr::new("diff"))
             })
             .collect();
         entries.sort();
@@ -112,6 +114,30 @@ fn every_fixture_dir_matches_expected_findings() {
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
             for _ in rule.check(&name, &content, &policy) {
+                actual.push(name.clone());
+            }
+        }
+        // Diff-mode rules are gated through *.diff fixtures (excluded
+        // from the plain check() loop above): the harness parses each
+        // diff with parse_unified_diff and feeds the result to
+        // check_diff, so rules stay pure and the finding list asserts
+        // per-file multiplicity the same way.
+        let mut diff_entries: Vec<PathBuf> = fs::read_dir(&dir)
+            .expect("read fixture dir")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension() == Some(std::ffi::OsStr::new("diff")))
+            .collect();
+        diff_entries.sort();
+        for file in diff_entries {
+            let name = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("utf8 file name")
+                .to_string();
+            let content = fs::read_to_string(&file).expect("utf8 fixture");
+            let files = parse_unified_diff(&content);
+            for _ in rule.check_diff(&name, &files) {
                 actual.push(name.clone());
             }
         }

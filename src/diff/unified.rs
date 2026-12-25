@@ -52,6 +52,7 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
                     added: 0,
                     removed: 0,
                     added_lines: Vec::new(),
+                    removed_lines: Vec::new(),
                 });
             }
             in_hunk = true;
@@ -65,8 +66,9 @@ pub fn parse_unified_diff(diff: &str) -> Vec<ChangedFile> {
             if let Some(added) = line.strip_prefix('+') {
                 hunk.added += 1;
                 hunk.added_lines.push(added.to_string());
-            } else if line.starts_with('-') {
+            } else if let Some(removed) = line.strip_prefix('-') {
                 hunk.removed += 1;
+                hunk.removed_lines.push(removed.to_string());
             }
         }
     }
@@ -96,6 +98,7 @@ mod tests {
         assert_eq!(hunk.added, 2);
         assert_eq!(hunk.removed, 1);
         assert_eq!(hunk.added_lines, vec!["let x = 1;", "let y = 2;"]);
+        assert_eq!(hunk.removed_lines, vec!["old line"]);
     }
 
     #[test]

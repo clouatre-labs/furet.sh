@@ -144,6 +144,7 @@ fn changed_files(state: &DiffState) -> Vec<ChangedFile> {
                 added: f.added,
                 removed: f.removed,
                 added_lines: f.added_lines.clone(),
+                removed_lines: Vec::new(),
             }],
         })
         .collect()
@@ -320,6 +321,7 @@ fn build_state_marks_truncation_past_byte_caps() {
             added: lines.len(),
             removed: 0,
             added_lines: lines.iter().map(|s| (*s).to_string()).collect(),
+            removed_lines: Vec::new(),
         }],
     };
     let mut files = vec![

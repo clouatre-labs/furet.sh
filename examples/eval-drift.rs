@@ -148,6 +148,7 @@ fn changed_files(state: &DiffState) -> Vec<ChangedFile> {
                 added: f.added,
                 removed: f.removed,
                 added_lines: f.added_lines.clone(),
+                removed_lines: Vec::new(),
             }],
         })
         .collect()
