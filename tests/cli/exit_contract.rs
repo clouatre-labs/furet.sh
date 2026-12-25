@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! CLI usage/exit-contract tests split from tests/cli.rs (issue #208).
+//! CLI usage/exit-contract tests split from tests/cli.rs (issue #209).
 
 use crate::common::{bin, git_repo_with_branch_secret};
 use std::fs;

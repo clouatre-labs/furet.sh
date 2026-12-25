@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Diff-targeting tests (base/reference/--staged) split from tests/cli.rs (issue #208).
+//! Diff-targeting tests (base/reference/--staged) split from tests/cli.rs (issue #209).
 
 use crate::common::{
     SECRET_LINE, bin, commit_file, fresh_git_repo, git, git_repo_with_branch_secret,

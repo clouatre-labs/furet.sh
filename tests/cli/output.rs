@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Report output format tests (json/sarif/stdout) split from tests/cli.rs (issue #208).
+//! Report output format tests (json/sarif/stdout) split from tests/cli.rs (issue #209).
 
 use crate::common::{bin, fresh_git_repo, git, git_repo_with_branch_secret, unique_temp_dir};
 use crate::fixtures_dir;
