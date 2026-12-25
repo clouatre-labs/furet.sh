@@ -14,7 +14,7 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.1},
+    "needs_human": {"type": "noul", "noul": 0.9356},
     "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {

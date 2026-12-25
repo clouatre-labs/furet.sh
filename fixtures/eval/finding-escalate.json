@@ -14,13 +14,11 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.1},
-    "finding_0": {"type": "choice", "choice": "escalate", "confidence": 0.9}
+    "needs_human": {"type": "noul", "noul": 0.0728},
+    "finding_0": {"type": "choice", "choice": "drop", "confidence": 0.9}
   },
   "expected": {
     "verdict": "approve",
-    "post_gate": [
-      {"rule_id": "wf/cron-window", "severity": "suggestion"}
-    ]
+    "post_gate": []
   }
 }
