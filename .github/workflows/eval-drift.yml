@@ -1,0 +1,96 @@
+name: Eval Drift
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  eval-drift:
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Credential gate: forks and schedules without secrets degrade to a
+      # clean skip instead of a failed run (SPEC §8.4 degrade semantics).
+      - name: Check credentials
+        id: creds
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" || -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+            {
+              echo "## Eval Drift"
+              echo ""
+              echo "skipped: no credentials"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run live eval replay
+        id: replay
+        if: steps.creds.outputs.skipped == 'false'
+        run: |
+          cargo run --example eval-drift drift.json
+          echo "drifted=$(jq '.drift_summary.drifted' drift.json)" >> "$GITHUB_OUTPUT"
+      - name: Upload drift artifact
+        if: steps.creds.outputs.skipped == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-drift-${{ github.run_id }}
+          path: drift.json
+          if-no-files-found: error
+      # Auto-issue leg: one tracking issue per drift signature, deduped so
+      # lasting drift reports once (threshold_policy=immediate). The
+      # signature is a short hash of the sorted drifted case names.
+      - name: File drift issue
+        if: steps.creds.outputs.skipped == 'false' && steps.replay.outputs.drifted > 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DRIFTED="$(jq -c '[.records[] | select(.verdict != .expected)] | sort | map(.case)' drift.json)"
+          if [[ "$(jq 'length' <<< "$DRIFTED")" -eq 0 ]]; then
+            echo "No drifted cases; no issue needed."
+            exit 0
+          fi
+          SIG="$(printf '%s' "$DRIFTED" | shasum -a 256 | cut -d' ' -f1 | cut -c1-16)"
+          TITLE="eval-drift: Clef-2 replay drifted (${SIG})"
+          EXISTING="$(gh issue list --state open --search "${TITLE}" --json number --jq 'length')"
+          if [[ "${EXISTING}" -gt 0 ]]; then
+            echo "Open issue already tracks this drift signature (${SIG}); skipping."
+            exit 0
+          fi
+          {
+            echo "## Eval drift (weekly Clef-2 replay)"
+            echo ""
+            echo "Signature: \`${SIG}\` (sorted drifted case names: \`${DRIFTED}\`)"
+            echo ""
+            echo "Threshold policy: immediate (file on first drift)."
+            echo ""
+            echo "| case | verdict | expected | wording_version |"
+            echo "|---|---|---|---|"
+            jq -r '.records[] | select(.verdict != .expected) | "| \(.case) | \(.verdict) | \(.expected) | \(.wording_version) |"' drift.json
+          } > body.md
+          gh issue create --title "${TITLE}" --body-file body.md
