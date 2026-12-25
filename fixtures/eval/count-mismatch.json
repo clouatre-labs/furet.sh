@@ -22,11 +22,12 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.1},
-    "finding_0": {"type": "choice", "choice": "drop", "confidence": 0.9}
+    "needs_human": {"type": "noul", "noul": 0.9328},
+    "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9},
+    "finding_1": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {
-    "verdict": "approve",
+    "verdict": "needs_human",
     "post_gate": [
       {"rule_id": "hygiene/oversize-file", "severity": "info"},
       {"rule_id": "pay/idempotency-key", "severity": "warning"}

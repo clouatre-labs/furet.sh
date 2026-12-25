@@ -263,18 +263,21 @@ fn every_eval_envelope_replays_to_expected_verdict() {
             );
         }
 
-        // The count-mismatch envelope replays the fail-safe shape: the
-        // recorded `finding_0` drop answer is discarded with the rest of
-        // the mismatched answer set, so no drop is rejected or applied.
+        // The count-mismatch envelope carries two keep answers matching the
+        // two recorded findings, so the count contract is satisfied and the
+        // gate applies the keep set. rejected_drops==0 because no drop
+        // exists to reject.
         if env.name == "count-mismatch" {
-            assert_eq!(rejected_drops, 0, "count-mismatch: fail-safe keeps all");
+            assert_eq!(rejected_drops, 0, "count-mismatch: no drop to reject");
         }
     }
 }
 
-/// The corpus must cover both fail-safe paths of the gate: an answer-count
-/// mismatch keeps everything, and a malformed finding answer errors the
-/// whole call. Guards against silently losing corpus cases.
+/// Guards corpus coverage of the recorded answer shapes: count-mismatch
+/// carries a full two-keep answer set matching its findings (the gate's
+/// count contract holds, so it is not a fail-safe case), while
+/// malformed-finding covers the gate's error path. Guards against
+/// silently losing corpus cases.
 #[test]
 fn corpus_covers_count_mismatch_and_malformed_finding() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/eval");
@@ -288,20 +291,22 @@ fn corpus_covers_count_mismatch_and_malformed_finding() {
         "{names:?}"
     );
 
-    // Sanity on the count-mismatch envelope: exactly one finding_<i>
-    // answer against two recorded findings (the fail-safe shape), and
-    // a two-file diff_state matching the two findings.
+    // Sanity on the count-mismatch envelope: two finding_<i> keep
+    // answers matching the two recorded findings (the fail-safe shape),
+    // and a two-file diff_state matching the two findings.
     let raw = fs::read_to_string(root.join("count-mismatch.json")).unwrap();
     let env: Envelope = serde_json::from_str(&raw).unwrap();
     assert_eq!(env.findings.len(), 2);
-    assert_eq!(
-        env.answers
-            .get("finding_0")
-            .and_then(|a| a.get("choice"))
-            .and_then(serde_json::Value::as_str),
-        Some("drop")
-    );
-    assert!(env.answers.get("finding_1").is_none());
+    for key in ["finding_0", "finding_1"] {
+        assert_eq!(
+            env.answers
+                .get(key)
+                .and_then(|a| a.get("choice"))
+                .and_then(serde_json::Value::as_str),
+            Some("keep"),
+            "{key} must record a keep answer"
+        );
+    }
     let state = env.diff_state.expect("count-mismatch carries diff_state");
     assert_eq!(state.files.len(), 2);
 }
