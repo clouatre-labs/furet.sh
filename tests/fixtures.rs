@@ -184,6 +184,10 @@ fn path_applicability_matches_spec() {
     assert!(applies("parse/unknown-to-permissive", "app/index.mjs"));
     assert!(applies("parse/fail-open-cast", "app/index.cts"));
     assert!(!applies("parse/fail-open-cast", "README.md"));
+    assert!(applies("parse/fail-open-cast", "app/component.tsx"));
+    assert!(applies("parse/unknown-to-permissive", "app/component.tsx"));
+    assert!(applies("parse/fail-open-cast", "app/config.py"));
+    assert!(applies("parse/unknown-to-permissive", "app/config.py"));
 
     // Numeric rules: source extensions including Solidity.
     assert!(applies("num/percent-bounds", "contracts/Token.sol"));

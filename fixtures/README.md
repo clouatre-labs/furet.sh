@@ -78,8 +78,12 @@ records of known recall gaps, not silent passes.
 | `parse/fail-open-cast/corpus-p1-unwrap-or-port.rs` | parse/fail-open-cast | missed (conservative small default: negative case) |
 | `parse/unknown-to-permissive/corpus-p4-match-live.rs` | parse/unknown-to-permissive | caught (`_ => Live` arm, issue #118) |
 | `parse/unknown-to-permissive/corpus-p4-match-disabled.rs` | parse/unknown-to-permissive | missed (unknown arm fails closed: negative case) |
-| sweep `p5 .tsx` (not landed) | parse/fail-open-cast | missed (path applicability: deferred to a follow-up PR, issue #118) |
-| sweep `p6 .py` (not landed) | parse/fail-open-cast | missed (path applicability: deferred to a follow-up PR, issue #118) |
+| `parse/fail-open-cast/corpus-p5-parseint-or-max.tsx` | parse/fail-open-cast | caught (TSX `parseInt \|\| MAX` permissive default, issue #118) |
+| `parse/fail-open-cast/corpus-p6-except-return-max.py` | parse/fail-open-cast | caught (bare except returning a 5+-digit default, issue #118) |
+| `parse/fail-open-cast/corpus-p6-except-rethrow.py` | parse/fail-open-cast | missed (except re-raises: fail-closed, negative case) |
+| `parse/unknown-to-permissive/corpus-p5-wildcard-disabled.tsx` | parse/unknown-to-permissive | missed (TSX wildcard arm fails closed: negative case) |
+| sweep `p5 .tsx` (not landed) | parse/fail-open-cast | caught (`corpus-p5-parseint-or-max.tsx`, issue #118) |
+| sweep `p6 .py` (not landed) | parse/fail-open-cast | caught (`corpus-p6-except-return-max.py`, issue #118) |
 | sweep `p7` (not landed) | — | unmapped (remaining parse-sweep variant from the 26-variant corpus: triage, issue #118) |
 | `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |
