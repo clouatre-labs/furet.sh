@@ -3,7 +3,7 @@
 
 //! Report output format tests (json/sarif/stdout) split from tests/cli.rs (issue #208).
 
-use crate::common::{bin, fresh_git_repo, git, git_repo_with_branch_secret};
+use crate::common::{bin, fresh_git_repo, git, git_repo_with_branch_secret, unique_temp_dir};
 use crate::fixtures_dir;
 use std::fs;
 use std::process::Command;
@@ -186,6 +186,7 @@ fn review_closed_stdout_pipe_exits_zero_not_panic() {
     let out = Command::new("bash")
         .arg("-c")
         .arg(&script)
+        .env("XDG_STATE_HOME", unique_temp_dir("furet-test-state"))
         .current_dir(&dir)
         .output()
         .expect("run pipeline");

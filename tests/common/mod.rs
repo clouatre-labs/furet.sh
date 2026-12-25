@@ -14,8 +14,31 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Secret-shaped line flagged by `sec/hardcoded-secret`.
 pub const SECRET_LINE: &str = "api_key = \"0123456789abcdef0123456789abcdef\"\n";
 
+/// Unique temp dir per invocation, mirroring the tree's idiom
+/// (pid + nanos suffix, parallel-safe).
+pub fn unique_temp_dir(prefix: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "{prefix}-{}-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
 pub fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_furet"))
+    // Isolate from the developer's real state journal (issue #219):
+    // every spawn gets its own XDG_STATE_HOME. Explicit .env calls on
+    // the returned Command still win (last-call-wins).
+    let state = unique_temp_dir("furet-test-state");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_furet"));
+    cmd.env("XDG_STATE_HOME", state);
+    cmd
 }
 
 /// Run git in `dir`, asserting success.
