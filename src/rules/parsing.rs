@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 /// Source extensions this family applies to (heuristic: text, C-like syntax).
 fn is_source(path: &str) -> bool {
-    [".rs", ".ts", ".mts", ".cts", ".js", ".mjs"]
+    [".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".py"]
         .iter()
         .any(|ext| path.ends_with(ext))
 }
@@ -37,9 +37,10 @@ static SILENT_DEFAULT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
-/// Bare `catch` on its own line — the handler body follows (issue #118 p3).
+/// Bare `catch`/`except` on its own line — the handler body follows
+/// (issue #118 p3/p6).
 static CATCH_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bcatch\b").expect("valid regex"));
+    LazyLock::new(|| Regex::new(r"\b(catch|except)\b").expect("valid regex"));
 
 /// Permissive default evidence on a catch-handler line: a MAX-shaped
 /// identifier or a 5+-digit literal after `return`.
