@@ -1,1 +1,1 @@
-{ "severity": "suggestion", "findings": ["positive-same-line-parse-nullish-cast.ts", "positive.cts", "positive.mjs", "positive.mts", "positive.rs", "positive.ts"] }
+{ "severity": "suggestion", "findings": ["positive-same-line-parse-nullish-cast.ts", "positive.cts", "positive.mjs", "positive.mts", "positive.rs", "positive.ts", "corpus-p1-unwrap-or-max.rs", "corpus-p2-parseint-or-max.mjs", "corpus-p3-catch-default.ts"] }
