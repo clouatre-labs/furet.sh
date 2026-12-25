@@ -76,6 +76,9 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     if let Some(b) = args.base.as_deref()
         && b.starts_with('-')
     {
+        // In-flow usage rejection (issue #99): the arguments, not the
+        // environment, are at fault; the row records the outcome class.
+        row.exit_class = "usage";
         anyhow::bail!("--base must be a ref, not an option (got {b:?})");
     }
     let (policy, notes) = policy::load(args.policy.as_deref(), &repo_root)?;
@@ -219,6 +222,12 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
     let answers = layer.answers();
     let (verdict, rejected_drops) = policy.apply_gate(&mut findings, risk_area, answers);
+    // The run reached the gate: record its verdict and outcome class for
+    // the telemetry row (issue #216). Pre-gate errors keep the defaults
+    // (`none` / `environment`); only an in-flow argument rejection sets
+    // `usage` on the way out.
+    row.verdict = verdict.as_str();
+    row.exit_class = "gate";
     let report = Report {
         layer: Some(if answers.is_some() {
             "decision"

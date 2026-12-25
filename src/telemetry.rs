@@ -59,6 +59,12 @@ pub struct RunRow {
     pub version: String,
     /// Milliseconds from process start to row append.
     pub duration_ms: u64,
+    /// Gate verdict: `approve` | `request_changes` | `needs_human`;
+    /// `none` when the run errored before the gate (issue #216).
+    pub verdict: &'static str,
+    /// Outcome class: `gate` (reached the gate), `usage` (the invocation's
+    /// own arguments were rejected), `environment` (pre-gate failure).
+    pub exit_class: &'static str,
 }
 
 impl RunRow {
@@ -81,6 +87,8 @@ impl RunRow {
             fail_on: Severity::Issue.as_str().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             duration_ms: 0,
+            verdict: "none",
+            exit_class: "environment",
         }
     }
 }
@@ -277,6 +285,8 @@ mod tests {
             "\"fail_on\":",
             "\"version\":",
             "\"duration_ms\":",
+            "\"verdict\":",
+            "\"exit_class\":",
         ];
         let mut cursor = 0;
         for key in keys {
@@ -293,6 +303,29 @@ mod tests {
         let run_row = RunRow::new(None);
         // Assert: duration_ms defaults to 0.
         assert_eq!(run_row.duration_ms, 0);
+    }
+
+    #[test]
+    fn run_row_new_defaults_verdict_and_exit_class_to_pre_gate() {
+        // Arrange + Act: a fresh row before the flow ran (issue #216).
+        let run_row = RunRow::new(None);
+        // Assert: pre-gate defaults; serde_json round-trips `as_str` values.
+        assert_eq!(run_row.verdict, "none");
+        assert_eq!(run_row.exit_class, "environment");
+        let value = serde_json::to_value(&run_row).expect("serialize row");
+        assert_eq!(value["verdict"], "none");
+        assert_eq!(value["exit_class"], "environment");
+    }
+
+    #[test]
+    fn verdict_as_str_matches_the_report_json_spelling() {
+        // Arrange: the three gate verdicts.
+        // Act + Assert: `as_str` matches the `furet.report/v1` snake_case
+        // spelling the serde rename produces (issue #216).
+        use crate::policy::Verdict;
+        assert_eq!(Verdict::Approve.as_str(), "approve");
+        assert_eq!(Verdict::RequestChanges.as_str(), "request_changes");
+        assert_eq!(Verdict::NeedsHuman.as_str(), "needs_human");
     }
 
     #[test]

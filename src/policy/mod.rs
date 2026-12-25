@@ -36,6 +36,18 @@ impl fmt::Display for Verdict {
     }
 }
 
+impl Verdict {
+    /// The snake_case spelling used in `furet.report/v1` JSON and the
+    /// telemetry row's `verdict` field (issue #216).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Verdict::Approve => "approve",
+            Verdict::RequestChanges => "request_changes",
+            Verdict::NeedsHuman => "needs_human",
+        }
+    }
+}
+
 /// Risk-area routing rule (SPEC §8.3 `[risk]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RiskRule {
