@@ -45,6 +45,12 @@ fn is_comment(line: &str) -> bool {
     t.starts_with("//") || t.starts_with('#')
 }
 
+/// Stablecoin decimals constants pinned at 18: USDC and USDT use 6
+/// decimals, so an 18-decimal stablecoin constant overstates balances by
+/// 10^12 (issue #118 n5). Case-insensitive on the identifier.
+static STABLECOIN_DECIMALS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:usdc|usdt)_?decimals\s*=\s*18\b").expect("valid regex"));
+
 const BPS_MAX: i64 = 10_000;
 const PERCENT_MAX: i64 = 100;
 /// Plausibility band for literals near wei/decimals context: values at or
@@ -147,6 +153,16 @@ impl Rule for ConstantOrderOfMagnitude {
             // 18`) are context, not suspects; comments and such lines are
             // skipped to avoid noise.
             if is_comment(line) || TOKEN_CONTEXT.is_match(line) {
+                continue;
+            }
+            // Stablecoin decimals are checked before the context-window
+            // scan: a lone `USDC_DECIMALS = 18` line carries no nearby
+            // wei/decimals context, but the mismatch is self-evident.
+            if STABLECOIN_DECIMALS.is_match(line) {
+                findings.push(self.meta().finding(path,
+                    (i + 1) as u32,
+                    "stablecoin decimals constant set to 18: USDC and USDT use 6 decimals; an 18-decimal stablecoin constant overstates balances by 10^12".to_string(),
+                ));
                 continue;
             }
             let context: Vec<usize> = lines

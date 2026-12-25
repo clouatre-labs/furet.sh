@@ -68,6 +68,19 @@ records of known recall gaps, not silent passes.
 | `num/constant-order-of-magnitude/corpus-wei-floor.sol` | num/constant-order-of-magnitude | caught |
 | `num/constant-order-of-magnitude/corpus-absurd-eth.ts` | num/constant-order-of-magnitude | caught |
 | `num/constant-order-of-magnitude/corpus-wei-negligible.sol` | num/constant-order-of-magnitude | missed (sub-5-digit noise guard) |
+| `num/constant-order-of-magnitude/corpus-usdc-decimals.sol` | num/constant-order-of-magnitude | caught (stablecoin decimals = 18, issue #118) |
+| `num/constant-order-of-magnitude/corpus-dai-decimals.sol` | num/constant-order-of-magnitude | missed (DAI genuinely uses 18 decimals: negative case) |
+| `num/constant-order-of-magnitude/corpus-usdt-decimals-six.sol` | num/constant-order-of-magnitude | missed (correct 6-decimal value: negative case) |
+| `parse/fail-open-cast/corpus-p1-unwrap-or-max.rs` | parse/fail-open-cast | caught (`unwrap_or(MAX)` permissive fallback, issue #118) |
+| `parse/fail-open-cast/corpus-p2-parseint-or-max.mjs` | parse/fail-open-cast | caught (`parseInt \|\| MAX` permissive default, issue #118) |
+| `parse/fail-open-cast/corpus-p3-catch-default.ts` | parse/fail-open-cast | caught (split-line catch returning a permissive default, issue #118) |
+| `parse/fail-open-cast/corpus-p3-catch-rethrow.ts` | parse/fail-open-cast | missed (catch rethrows: fail-closed, negative case) |
+| `parse/fail-open-cast/corpus-p1-unwrap-or-port.rs` | parse/fail-open-cast | missed (conservative small default: negative case) |
+| `parse/unknown-to-permissive/corpus-p4-match-live.rs` | parse/unknown-to-permissive | caught (`_ => Live` arm, issue #118) |
+| `parse/unknown-to-permissive/corpus-p4-match-disabled.rs` | parse/unknown-to-permissive | missed (unknown arm fails closed: negative case) |
+| sweep `p5 .tsx` (not landed) | parse/fail-open-cast | missed (path applicability: deferred to a follow-up PR, issue #118) |
+| sweep `p6 .py` (not landed) | parse/fail-open-cast | missed (path applicability: deferred to a follow-up PR, issue #118) |
+| sweep `p7` (not landed) | — | unmapped (remaining parse-sweep variant from the 26-variant corpus: triage, issue #118) |
 | `sec/hardcoded-secret/corpus-private-key.pem` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-password.py` | sec/hardcoded-secret | caught |
 | `sec/hardcoded-secret/corpus-mongodb-url.ts` | sec/hardcoded-secret | caught |
