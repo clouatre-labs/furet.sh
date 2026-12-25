@@ -114,7 +114,9 @@ src/
 ├── report.rs        # text/JSON/SARIF renderers
 ├── scan.rs          # whole-tree scan
 ├── suppress.rs      # furet-suppress.toml acceptance tracking
-└── telemetry.rs     # JSONL run log in the XDG state dir (best-effort)
+├── telemetry/       # JSONL run log in the XDG state dir (best-effort)
+│   ├── mod.rs       # RunRow, state_file, append_row_to, append_row
+│   └── tests.rs     # telemetry tests (cfg(test))
 fixtures/            # eval corpus: files + expected findings
 tests/               # CLI and fixture-gate tests
 ```
