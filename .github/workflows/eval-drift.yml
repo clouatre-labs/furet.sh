@@ -80,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          DRIFTED="$(jq -c '[.records[] | select(.verdict != .expected)] | sort | map(.case)' drift.json)"
+          DRIFTED="$(jq -c '[.records[] | select(.verdict != .expected or .post_gate != .post_gate_expected)] | sort | map(.case)' drift.json)"
           if [[ "$(jq 'length' <<< "$DRIFTED")" -eq 0 ]]; then
             echo "No drifted cases; no issue needed."
             exit 0
@@ -99,9 +99,9 @@ jobs:
             echo ""
             echo "Threshold policy: immediate (file on first drift)."
             echo ""
-            echo "| case | verdict | expected | wording_version |"
-            echo "|---|---|---|---|"
-            jq -r '.records[] | select(.verdict != .expected) | "| \(.case) | \(.verdict) | \(.expected) | \(.wording_version) |"' drift.json
+            echo "| case | verdict | expected | post_gate | post_gate_expected | wording_version |"
+            echo "|---|---|---|---|---|---|"
+            jq -r '.records[] | select(.verdict != .expected or .post_gate != .post_gate_expected) | "| \(.case) | \(.verdict) | \(.expected) | \(.post_gate) | \(.post_gate_expected) | \(.wording_version) |"' drift.json
           } > body.md
           gh issue create --title "${TITLE}" --body-file body.md
       # Gate the job on the captured exit code so drift keeps the weekly
