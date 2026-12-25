@@ -3,7 +3,7 @@ diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -4,6 +4,3 @@
    ci:
-     runs-on: ubuntu-latest
+     runs-on: ubuntu-26.04-arm
 -    # permissions:
 -    #   pull-requests: write
 -    timeout-minutes: 10
