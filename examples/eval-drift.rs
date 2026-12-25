@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! Weekly Clef-2 live replay (SPEC §8.3): replays every `fixtures/eval/`
-//! envelope through the real decision path — `build_state` →
-//! `build_questions` → `decision::call` → the verdict gate — against the
-//! live Workers AI endpoint, and writes a JSON drift report.
+//! Weekly Clef-2 live replay (SPEC §8.3): replays every live-eligible
+//! `fixtures/eval/` envelope through the real decision path — `build_state`
+//! → `build_questions` → `decision::call` → the verdict gate — against the
+//! live Workers AI endpoint, and writes a JSON drift report. Envelopes
+//! with `expected.error` set (offline-only, e.g. malformed-finding) are
+//! skipped before any HTTP call: they exercise degrade semantics the live
+//! path cannot reproduce, so they produce no record and never pollute the
+//! drift signature. Records carry both the verdict pair and the post-gate
+//! finding pair so post-gate drift surfaces alongside verdict drift.
 //!
 //! Exit codes: 0 all cases reproduced, 1 any drift (after all cases are
 //! recorded), 2 transport error, 3 wording-version mismatch. A missing
@@ -82,13 +87,33 @@ struct PostGate {
     severity: String,
 }
 
-/// One per-case outcome in the drift artifact.
+/// One per-case outcome in the drift artifact. The post-gate pair is a
+/// comma-joined list of `rule_id:severity` strings (empty when the gate
+/// keeps nothing), diffed against the recorded expectation.
 #[derive(Debug, Serialize)]
 struct Record {
     case: String,
     verdict: String,
     expected: String,
+    post_gate: String,
+    post_gate_expected: String,
     wording_version: u32,
+}
+
+fn post_gate_str(findings: &[Finding]) -> String {
+    findings
+        .iter()
+        .map(|f| format!("{}:{}", f.rule_id, f.severity.as_str()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn post_gate_expected_str(expected: &[PostGate]) -> String {
+    expected
+        .iter()
+        .map(|p| format!("{}:{}", p.rule_id, p.severity))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Example-local risk-area parsing: mirrors the `RiskArea` variants in
@@ -201,6 +226,17 @@ fn main() -> ExitCode {
             );
             return ExitCode::from(3);
         }
+        // Offline-only envelopes (expected.error set) exercise the
+        // malformed-call degrade path, which the live replay cannot
+        // reproduce; skip them before any HTTP call so they neither
+        // produce a record nor count as drift.
+        if env.expected.error.is_some() {
+            eprintln!(
+                "{}: skipped: offline-only envelope (expected.error set)",
+                path.display()
+            );
+            continue;
+        }
         let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
         assert_eq!(env.name, stem, "envelope name must match filename");
         loaded.push(env);
@@ -224,34 +260,10 @@ fn main() -> ExitCode {
         let answers = match decision::call(&creds, &state, &questions) {
             Ok(a) => a,
             Err(warning) => {
-                if env.expected.error.is_some() {
-                    // Expected whole-call failure reproduced.
-                    records.push(Record {
-                        case: env.name.clone(),
-                        verdict: "error".into(),
-                        expected: "error".into(),
-                        wording_version: env.wording_version,
-                    });
-                    continue;
-                }
                 eprintln!("{}: decision call failed: {warning}", env.name);
                 return ExitCode::from(2);
             }
         };
-
-        if env.expected.error.is_some() {
-            // A malformed envelope must fail the whole call; a success is
-            // drift in the degrade semantics.
-            eprintln!("{}: expected a call error but the call succeeded", env.name);
-            drifted += 1;
-            records.push(Record {
-                case: env.name.clone(),
-                verdict: "unexpected_success".into(),
-                expected: "error".into(),
-                wording_version: env.wording_version,
-            });
-            continue;
-        }
 
         let (verdict, _rejected_drops) =
             policy.apply_gate(&mut findings, risk_area, Some(&answers));
@@ -261,15 +273,10 @@ fn main() -> ExitCode {
 
         // Post-gate fidelity: rule id + severity in order.
         let post_gate = env.expected.post_gate.as_deref().unwrap_or_default();
-        if findings.len() != post_gate.len() {
+        let actual_post_gate = post_gate_str(&findings);
+        let expected_post_gate = post_gate_expected_str(post_gate);
+        if actual_post_gate != expected_post_gate {
             case_drifted = true;
-        }
-        for (finding, expected) in findings.iter().zip(post_gate) {
-            if finding.rule_id != expected.rule_id
-                || finding.severity != severity_from_str(&expected.severity)
-            {
-                case_drifted = true;
-            }
         }
         if case_drifted {
             drifted += 1;
@@ -278,6 +285,8 @@ fn main() -> ExitCode {
             case: env.name.clone(),
             verdict: actual.into(),
             expected: expected_verdict.into(),
+            post_gate: actual_post_gate,
+            post_gate_expected: expected_post_gate,
             wording_version: env.wording_version,
         });
     }
