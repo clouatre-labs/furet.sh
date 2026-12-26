@@ -38,6 +38,8 @@ Controls in this repository and release pipeline support these claims:
 
 Residual risk: Clef model output is advisory; Layer 0 findings and gate decisions run in tested, fixture-gated code (`src/rules/`, `src/policy/`), and Layer 1 usage rows are logged for audit (`src/telemetry/`).
 
+Security self-review conducted 2026-12-26 covering trust boundaries, attack surface, inputs, and supply chain; findings folded into the controls above; no exploitable vulnerabilities identified.
+
 ## Scope
 
 This policy applies to code and configuration in this repository.
