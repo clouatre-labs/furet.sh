@@ -276,6 +276,7 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 - `duration_ms`: milliseconds from process start (`mark_start()` in `main`) to the row's append; `0` when the start instant was never stamped. Because the stamp precedes argument parsing, exit-2 environment-error rows carry a duration too.
 - `verdict`: the gate verdict, spelled as in `furet.report/v1` JSON (`approve` | `request_changes` | `needs_human`); `none` when the run errored before the gate. This is the field that makes a `needs_human` verdict visible to passive telemetry even when the exit code misbehaves (issue #216).
 - `exit_class`: `gate` (the run reached the gate) | `usage` (the invocation's own arguments were rejected, e.g. the option-like `--base` guard) | `environment` (pre-gate failure: repo root resolution, git, policy or suppress loading). Clap argument-parse errors exit before any row exists, so they never appear in the log.
+- `findings_detail`: one entry per Layer 0 finding (issue #257), trailing all other keys and omitted when empty so old and new rows interleave in the same file. Each entry carries `rule` (rule id) and `severity`, plus `layer1` (`keep` | `drop` | `escalate`) only when the decision layer ran and produced one decision per finding; `layer1` is omitted on every entry when the layer was skipped or failed. Entries carry no file paths, code snippets, or diff content.
 
 ## 11. Integration
 

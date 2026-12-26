@@ -43,6 +43,19 @@ pub struct Findings {
     pub issue: u32,
 }
 
+/// One per-finding entry in a run row's `findings_detail` (issue #257):
+/// rule id and severity always; the Layer 1 choice only when the decision
+/// layer ran. No file paths, snippets, or diff content.
+#[derive(Debug, Clone, Serialize)]
+pub struct FindingRow {
+    pub rule: String,
+    pub severity: String,
+    /// `keep` | `drop` | `escalate`; absent when the decision layer was
+    /// skipped or failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer1: Option<&'static str>,
+}
+
 /// One JSONL run row; field declaration order is the log's key order.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunRow {
@@ -65,6 +78,10 @@ pub struct RunRow {
     /// Outcome class: `gate` (reached the gate), `usage` (the invocation's
     /// own arguments were rejected), `environment` (pre-gate failure).
     pub exit_class: &'static str,
+    /// One entry per Layer 0 finding (issue #257); omitted when empty so
+    /// old and new rows interleave in the same JSONL file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub findings_detail: Vec<FindingRow>,
 }
 
 impl RunRow {
@@ -89,6 +106,7 @@ impl RunRow {
             duration_ms: 0,
             verdict: "none",
             exit_class: "environment",
+            findings_detail: Vec::new(),
         }
     }
 }

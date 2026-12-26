@@ -3,7 +3,7 @@
 
 //! Telemetry tests (cfg(test)): row helpers and JSONL append behavior.
 
-use super::{Findings, RunRow, append_row_to, iso_utc, parse_slug};
+use super::{FindingRow, Findings, RunRow, append_row_to, iso_utc, parse_slug};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -147,6 +147,81 @@ fn append_row_to_creates_missing_dirs_and_one_parseable_line() {
     let value: serde_json::Value = serde_json::from_str(lines[0]).expect("parse row");
     assert_eq!(value["base"], "origin/main");
     assert_eq!(value["exit_code"], 0);
+    assert_eq!(value["decision_layer"], "skipped");
+}
+
+#[test]
+fn layer_on_row_carries_rule_severity_and_choices_in_finding_order() {
+    // Arrange: a layer-on row with one decision per finding (issue #257).
+    let mut run_row = row(Some("origin/main"));
+    run_row.decision_layer = "on";
+    run_row.findings_detail = vec![
+        FindingRow {
+            rule: "sec/hardcoded-secret".to_string(),
+            severity: "issue".to_string(),
+            layer1: Some("drop"),
+        },
+        FindingRow {
+            rule: "wf/missing-permission".to_string(),
+            severity: "warning".to_string(),
+            layer1: Some("keep"),
+        },
+        FindingRow {
+            rule: "hygiene/todo".to_string(),
+            severity: "info".to_string(),
+            layer1: Some("escalate"),
+        },
+    ];
+    // Act: serialize.
+    let line = serde_json::to_string(&run_row).expect("serialize row");
+    // Assert: entries carry rule, severity, and the choice in finding
+    // order, trailing the other row keys.
+    let value: serde_json::Value = serde_json::from_str(&line).expect("parse row");
+    let entries = value["findings_detail"].as_array().expect("entries");
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["rule"], "sec/hardcoded-secret");
+    assert_eq!(entries[0]["severity"], "issue");
+    assert_eq!(entries[0]["layer1"], "drop");
+    assert_eq!(entries[1]["layer1"], "keep");
+    assert_eq!(entries[2]["layer1"], "escalate");
+    let rules_end = line
+        .rfind("\"findings_detail\":")
+        .expect("trailing findings_detail");
+    assert!(rules_end > line.find("\"exit_class\":").expect("exit_class"));
+}
+
+#[test]
+fn layer_on_with_empty_or_short_decisions_leaves_every_choice_absent() {
+    // Arrange: layer on but no per-finding decisions (envelope omitted
+    // answers); entries exist with rule and severity only.
+    let mut run_row = row(None);
+    run_row.decision_layer = "on";
+    run_row.findings_detail = vec![FindingRow {
+        rule: "hygiene/todo".to_string(),
+        severity: "info".to_string(),
+        layer1: None,
+    }];
+    // Act: serialize.
+    let line = serde_json::to_string(&run_row).expect("serialize row");
+    // Assert: the entry serializes without a layer1 key.
+    let value: serde_json::Value = serde_json::from_str(&line).expect("parse row");
+    let entry = &value["findings_detail"][0];
+    assert_eq!(entry["rule"], "hygiene/todo");
+    assert_eq!(entry["severity"], "info");
+    assert!(entry.get("layer1").is_none(), "line: {line}");
+}
+
+#[test]
+fn skipped_layer_row_omits_layer1_and_findings_detail_when_empty() {
+    // Arrange: a skipped-layer row with no findings (row default).
+    let run_row = row(None);
+    // Act: serialize.
+    let line = serde_json::to_string(&run_row).expect("serialize row");
+    // Assert: findings_detail is omitted entirely; old consumers see the
+    // original key set.
+    assert!(!line.contains("findings_detail"), "line: {line}");
+    let value: serde_json::Value = serde_json::from_str(&line).expect("parse row");
+    assert!(value.get("findings_detail").is_none());
     assert_eq!(value["decision_layer"], "skipped");
 }
 
