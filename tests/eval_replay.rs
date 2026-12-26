@@ -61,11 +61,8 @@ struct FindingDto {
     rule_id: String,
     severity: String,
     confidence: String,
-    #[allow(dead_code)]
     file: String,
-    #[allow(dead_code)]
     line: u32,
-    #[allow(dead_code)]
     message: String,
 }
 
