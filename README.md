@@ -123,9 +123,8 @@ jobs:
           "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review \
             --base "origin/${{ github.base_ref }}" \
             --no-suppress --fail-on warning --output sarif > furet.sarif
-      # github/codeql-action/upload-sarif v4.39.7
       - name: Upload SARIF to Code Scanning
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with: { sarif_file: furet.sarif }
 ```
