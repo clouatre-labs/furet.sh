@@ -194,8 +194,9 @@ fn path_applicability_matches_spec() {
     assert!(!applies("wf/cron-window", "src/lib.rs"));
     assert!(!applies("wf/pull-request-target", "docs/workflows.yml"));
 
-    // Secrets rule: any path except tests/ and fixtures/ trees, at any
-    // depth (issue #106).
+    // Secrets rule: any path except tests/, fixtures/ and eval-data
+    // lots/ trees, at any depth (issues #106, #252). Component-exact:
+    // filenames like `lots.json` or `lots.old` still apply.
     assert!(applies("sec/hardcoded-secret", "src/main.rs"));
     assert!(!applies("sec/hardcoded-secret", "tests/cli.rs"));
     assert!(!applies("sec/hardcoded-secret", "fixtures/scan/app.js"));
@@ -204,6 +205,10 @@ fn path_applicability_matches_spec() {
         "sec/hardcoded-secret",
         "crates/x/fixtures/sample.py"
     ));
+    assert!(!applies("sec/hardcoded-secret", "lots/L7/traps.json"));
+    assert!(!applies("sec/hardcoded-secret", "lots/L7/data/traps.json"));
+    assert!(applies("sec/hardcoded-secret", "src/lots.json"));
+    assert!(applies("sec/hardcoded-secret", "src/lots.old/main.rs"));
 
     // Parsing rules: source extensions only.
     assert!(applies("parse/fail-open-cast", "src/lib.rs"));
