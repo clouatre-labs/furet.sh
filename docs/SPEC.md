@@ -1,10 +1,10 @@
 # Furet — Product Specification
 
-**Version:** 0.5.6
-**Status:** Active (v0.5.6)
+**Version:** 0.5.7
+**Status:** Active (v0.5.7)
 **Domain:** furet.sh
 **License:** Apache-2.0
-**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.5.6`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
+**Naming (resolved):** repo `clouatre-labs/furet.sh`, crate `furet-cli` (published on crates.io at `0.5.7`), binary `furet`. crates.io forbids dots in package names, so `furet.sh` cannot be the crate name; `furet` itself is taken by an unrelated Postgres/ClickHouse CLI.
 **Predecessors:** `aptu`, `aptu-github-app` (archived on Furet's first stable release)
 
 ---
@@ -303,8 +303,8 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 
 | Milestone | Deliverable | Exit criteria | Status |
 |---|---|---|---|
-| **Shipped through 0.5.6** | Crate skeleton, diff plumbing and SARIF reports (M0); the `workflow`, `parsing`, `numeric`, and `secrets` Layer 0 families with the fixture corpus (M1); the decision layer with `decision.rs`, `furet.toml` policy, and verdict/gate wiring (M2); keep/drop/escalate per finding, CI self-scan, unified `--output`, deterministic `risk_area`, and the `furet.report/v1` agent contract (M3); plus release engineering — crates.io publishing through 0.5.6 (trusted publishing, tag-driven `release.yml`), the Homebrew tap with prebuilt binaries, and aptu repo archival | `furet-cli` `0.5.6` live on crates.io and Homebrew; Layer 0 fixture gate green; keyed eval and degradation verified | **Done** |
-| **Deferred — remaining release engineering** | Docs page | post-0.5.6 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
+| **Shipped through 0.5.7** | Crate skeleton, diff plumbing and SARIF reports (M0); the `workflow`, `parsing`, `numeric`, and `secrets` Layer 0 families with the fixture corpus (M1); the decision layer with `decision.rs`, `furet.toml` policy, and verdict/gate wiring (M2); keep/drop/escalate per finding, CI self-scan, unified `--output`, deterministic `risk_area`, and the `furet.report/v1` agent contract (M3); plus release engineering — crates.io publishing through 0.5.7 (trusted publishing, tag-driven `release.yml`), the Homebrew tap with prebuilt binaries, and aptu repo archival | `furet-cli` `0.5.7` live on crates.io and Homebrew; Layer 0 fixture gate green; keyed eval and degradation verified | **Done** |
+| **Deferred — remaining release engineering** | Docs page | post-0.5.7 | SLSA provenance for prebuilt binaries shipped in #120: `release.yml` builds linux x64/arm64 and macOS arm64 binaries, uploads `tar.gz` assets with per-asset `.sha256` sidecars to the GitHub Release, and attests SLSA build provenance via `actions/attest-build-provenance`; `cargo binstall` resolves the assets via `[package.metadata.binstall]` `pkg-url` | Explicitly deferred (docs page only) |
 | **Deferred — fuzz deletion** | The cargo-fuzz harness (`fuzz/fuzz_targets/parse_diff.rs` over diff parsing) ships and is kept: deleting it in the same PR that rewrote the parser would remove coverage at the moment of highest risk (#103 deferred the deletion per review). Target covers `furet_cli::diff::parse_unified_diff` and `decision::classify_risk_area` | findings triaged as bugs, not gates | Explicitly deferred |
 | **Deferred — per-rule timing** | Opt-in `--timing` table to **stderr** (top-N rules by time, like ESLint `TIMING` / Rslint `--timing`); stdout and JSON schema untouched | Only if a real slowness report or rule-regression need appears; runs are ~tens of ms today | Explicitly deferred |
 
