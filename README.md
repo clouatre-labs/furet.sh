@@ -146,6 +146,21 @@ furet rules list    # registry with metadata
 cargo test          # fixture-gate harness validates every rule against its corpus
 ```
 
+## Evaluation
+
+Furet complements whole-repo analysis tools rather than replacing them: Semgrep and CodeQL detect code patterns across the entire repository, Gitleaks scans repository history for secrets, and actionlint lints workflow files, while furet decides whether a diff's findings should block a pull request. Workflow and secret finding classes are delegated to specialized external tools (zizmor/actionlint and Betterleaks) rather than restated as Furet rules; see [docs/SPEC.md](docs/SPEC.md) and the delegated-sweep table in [fixtures/README.md](fixtures/README.md).
+
+Measured figures from the evaluation protocol described in the [recall matrix post](https://clouatre.ca/experiments/furet-eval-recall-matrix/):
+
+| Figure | Reading | Scope |
+| --- | --- | --- |
+| Layer-0 whole-run latency | median 14 ms, max 19 ms | furet 0.5.6, 33 runs, recorded 2026-12-25/26 |
+| Decision-layer latency | whole-run median 732 ms with the layer on vs 44 ms skipped (0.5.6 telemetry rows, n=5 vs n=31; 27 of 1,868 all-versions runs engaged the layer) | furet 0.5.6 local telemetry, 2026-12-22 to 26; the Clef call adds roughly 0.7 s |
+| Trap recall | 0/7 on 0.5.4, 7/7 on 0.5.5, parity 7/7 on 0.5.6, zero false fires on 10/10 signal probes | pre-registered trap census, recorded 2026-12-25/26 |
+| Decision drift | frozen-envelope replay reproduced 1/7 envelopes (2026-12-25); repeat lot re-ran each envelope 7 times, 6 of 7 flipped on every repeat, finding-drop stable (2026-12-26) | single machine |
+
+These figures are dated readings from a pre-registered trap census on a single machine, not false positive or false negative rates on labeled real-world diffs; plausible false positives surface as suggestions and never gate.
+
 ## Development
 
 ```sh
