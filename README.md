@@ -26,7 +26,7 @@ From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust too
 cargo install furet-cli
 ```
 
-Releases are tag-driven: bump `Cargo.toml` in a PR, then `git tag -s vX.Y.Z` on `main`; the release workflow builds the binaries, attests their SLSA provenance, creates the GitHub Release, publishes to crates.io via trusted publishing, updates the Homebrew formula (`brew install clouatre-labs/tap/furet`), and notifies furet-site, whose Drift Check stays red until the site is synced in a PR.
+Releases are tag-driven from `main`; the release workflow builds prebuilt binaries with SLSA provenance, publishes to crates.io, and updates Homebrew (`brew install clouatre-labs/tap/furet`). The maintainer release flow lives in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Quickstart
 
@@ -78,34 +78,23 @@ Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 
 ## Agent Contract
 
-Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout (no prose prefix or suffix):
+Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout: `schema`, `findings`, `summary`; `review` additionally carries the gate fields (`layer`, `risk_area`, `verdict`, `layer1`, and `suppressed` when findings were suppressed).
 
-- **Envelope fields:** `schema` (`"furet.report/v1"`), `findings` (each with `rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
-- **Review gate fields** (omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `risk_area`, `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `needs_human` (present when Layer 1 ran), `layer1` (`status`: `"ran"`, `"failed"`, or `"skipped"`; `rejected_drops`), and `suppressed` (present when > 0).
-- **Exit codes:** `0` clean or `approve` below `--fail-on`; `1` findings at/above `--fail-on`, or `verdict` is `request_changes` / `needs_human`; `2` usage or runtime error.
-- **Self-repair loop:** run `furet review --output json`, apply fixes from each finding's `remediation`, and re-run until exit `0`; stop and escalate if `verdict` is `needs_human`.
+Exit codes: `0` clean/approved, `1` findings at/above `--fail-on` or verdict `request_changes`/`needs_human`, `2` usage or runtime error. Self-repair loop: apply each finding's `remediation`, re-run until exit `0`; stop and escalate if the verdict is `needs_human`.
+
+The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-reference) §9.
 
 ## Configuration
 
-- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (optional, both required for Layer 1): when either is missing, when `--no-model` is passed, or when the call fails or times out (10 s, no retries), the run degrades to Layer 0 only and keeps every finding. The text header states which layer ran (`decision layer: on — diff sent to Cloudflare Workers AI`, `decision layer: skipped (<reason>)` with `no key`, `--no-model` or `no findings`, or `decision layer: failed (<reason>)`); the token is never logged. Layer 1 sends redacted added lines; redaction is best-effort, not a privacy boundary, so pass `--no-model` for sensitive repos.
-- **`furet.toml`** (optional): policy table plus `[environments]` protected-environment inventory, first found wins (`--policy` > repo-root `furet.toml` > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)). A fully commented starting point ships at [examples/furet.toml](examples/furet.toml).
-- **`[environments]` in `furet.toml`** (optional): protected environment inventory for `wf/env-mismatch` (missing or empty table is a no-op; a wrong type or unknown key exits 2):
-
-  ```toml
-  [environments]
-  protected = ["production"]
-  ```
-
-- **`furet-suppress.toml`** (optional): accepted findings for `review`; `furet review --record` adds the run's findings, and later runs filter them out, counting them in the JSON `suppressed` field and the SARIF run property `suppressed`. `sec/hardcoded-secret` findings are never recorded or suppressed: remove the secret and rotate it (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
-- **Run log** (always on, best-effort): every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/state}/furet/<hostname>.jsonl` with `timestamp`, `ts`, `repo`, `base`, `exit_code`, `decision_layer` (`on`/`skipped`/`failed`), `decision_layer_reason`, per-severity `findings`, `fail_on`, `version`, `duration_ms` (milliseconds from process start to the row's append, so exit-2 environment-error rows carry a duration too), the gate `verdict` (`approve`/`request_changes`/`needs_human`, `none` before the gate), and `exit_class` (`gate`/`usage`/`environment`); a logging failure never changes the run's exit code, findings, or stdout.
-
-## CI self-scan
-
-This repository's CI runs a `Furet Scan` job: it builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself.
+- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (both required for Layer 1): a missing key, `--no-model`, or a failed/timed-out call (10 s, no retries) degrades the run to Layer 0 only, keeping every finding; the token is never logged. Layer 1 sends redacted added lines, but redaction is best-effort, not a privacy boundary — pass `--no-model` for sensitive repos.
+- **`furet.toml`** (optional): policy table, first found wins (`--policy` > repo-root > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)); a fully commented starting point ships at [examples/furet.toml](examples/furet.toml).
+- **`[environments]` in `furet.toml`** (optional): protected-environment inventory for `wf/env-mismatch`; see SPEC §10.
+- **`furet-suppress.toml`** (optional): accepted findings filtered by `review`; `--record` adds the run's findings; secrets are never suppressible (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
+- **Run log** (always on, best-effort): every `review` run appends one JSONL row to the XDG state dir; field list in SPEC §10.1.
 
 ## Run in CI
 
-Download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning. Pin `VERSION` to a release; set the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
+This repository's CI dogfoods furet: a `Furet Scan` job builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself. For your own workflows, download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning. Pin `VERSION` to a release; set the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
 
 ```yaml
 name: furet review
@@ -125,7 +114,7 @@ jobs:
           fetch-depth: 0
       - name: furet review
         env:
-          VERSION: 0.5.0
+          VERSION: 0.5.6
           BASE: origin/${{ github.base_ref }}
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
@@ -140,9 +129,7 @@ jobs:
           sarif_file: furet.sarif
 ```
 
-`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` on it for advisory mode.
-
-On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy. Pass `--no-suppress` and an explicit `--fail-on` in CI, and protect both files with CODEOWNERS.
+`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` for advisory mode. On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy: pass `--no-suppress` and an explicit `--fail-on` in CI, and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
 
 ## Rules
 
