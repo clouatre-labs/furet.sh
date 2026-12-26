@@ -52,6 +52,9 @@ git tag -s vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
+- The version bump PR must also update the `docs/SPEC.md` header (Version/Status/crates.io line); the `doc-versions` CI job enforces this. When the release changes rule behavior, update the furet rows (version and SHA256 for both platforms) in `clouatre-labs/.github`'s `tools.lock`.
+- After the release, sync `clouatre-labs/furet-site` (`bun run verify-sync` must pass) and put breaking changes with migration steps at the top of the release notes.
+
 Pushed tags are immutable; never delete or re-tag one. If a release workflow fails on a tag, fix on `main`, bump to the next patch version, merge, and tag the new version.
 
 ## Policies
