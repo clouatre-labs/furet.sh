@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
+
+# Example furet.toml policy table (SPEC §10). Optional: zero configuration is
+# the default experience. furet reads the first found of --policy <PATH>, then
+# repo-root furet.toml, then built-in defaults; first found wins, no merge.
+# Check any copy with: furet policy validate --file examples/furet.toml
+
+[policy]
+# Policy table version; only version 1 is supported (another version exits 2).
+version = 1
+
+[gate]
+# Lowest severity that makes furet exit non-zero: info|suggestion|warning|issue.
+fail_on = ["issue"]
+# Keep-probability above which a diff needs a human, in [0.0, 1.0] (SPEC §8.3).
+needs_human_threshold = 0.65
+
+[risk]
+# Per-risk-area verdict routing: a routed risk_area with a surviving finding
+# at/above min_severity yields the rule's verdict (approve|request_changes|
+# needs_human). The two rules below mirror the built-in defaults.
+money = { verdict = "request_changes", min_severity = "warning" }
+# Same routing for auth-touching changes; unknown or invalid values warn and
+# keep the defaults.
+auth = { verdict = "request_changes", min_severity = "warning" }
+
+[environments]
+# Protected environment inventory for wf/env-mismatch; missing or empty is a
+# no-op, a wrong type or unknown key is a policy error (exit 2).
+protected = ["production", "staging"]
