@@ -42,3 +42,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 - `CONTRIBUTING.md`: commits, branches, PR flow; its Releases section is the release flow (version bump, tag, distribution).
 - `docs/REPO-STANDARDS.md`: repo artifact map; runner policy and rulesets live in the [org baseline](https://github.com/clouatre-labs/.github/blob/main/docs/REPO-STANDARDS.md).
 - `docs/SPEC.md`: the authoritative design; keep it in sync with any behavior change.
+
+## Issues and pull requests
+
+Before writing an issue or PR body, run `gh repo view --json issueTemplates,pullRequestTemplates` and fill in every heading of the matching template. Templates are inherited from [clouatre-labs/.github](https://github.com/clouatre-labs/.github), so this repo has no copies.
