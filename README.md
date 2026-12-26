@@ -97,6 +97,7 @@ The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-refere
 Download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning: pin `VERSION` to a release and set the `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
 
 ```yaml
+name: furet review
 on:
   pull_request:
 permissions: {}
@@ -107,7 +108,8 @@ jobs:
       contents: read
       security-events: write # upload-sarif
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: furet review
         env:
@@ -121,7 +123,9 @@ jobs:
           "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review \
             --base "origin/${{ github.base_ref }}" \
             --no-suppress --fail-on warning --output sarif > furet.sarif
-      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+      # github/codeql-action/upload-sarif v4.39.7
+      - name: Upload SARIF to Code Scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         if: always()
         with: { sarif_file: furet.sarif }
 ```
