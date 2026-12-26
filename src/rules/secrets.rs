@@ -84,10 +84,12 @@ impl Rule for HardcodedSecret {
         // Any text file, except test/fixture trees at any depth where
         // sample secrets are expected and intentional (issue #106: the
         // exclusion is per path component, so nested trees like
-        // `pkg/tests/` are excluded too).
+        // `pkg/tests/` are excluded too), and except eval-data trees
+        // under a `lots/` component at any depth (issue #252: furet-eval
+        // fixtures like `lots/L7/traps.json`).
         path.replace('\\', "/")
             .split('/')
-            .all(|c| c != "tests" && c != "fixtures")
+            .all(|c| c != "tests" && c != "fixtures" && c != "lots")
     }
 
     fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
