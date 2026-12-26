@@ -95,10 +95,16 @@ impl Rule for HardcodedSecret {
     fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (i, line) in content.lines().enumerate() {
-            for re in PATTERNS.iter() {
+            for (pi, re) in PATTERNS.iter().enumerate() {
                 if let Some(cap) = re.captures(line) {
                     // The secret is the last capture group of each pattern.
                     let secret = cap.get(cap.len() - 1).expect("capture group exists");
+                    // AWS documentation example keys are not real credentials
+                    // (issue #251); skip them but let later patterns still test
+                    // the line.
+                    if pi == 3 && secret.as_str().ends_with("EXAMPLE") {
+                        continue;
+                    }
                     findings.push(self.meta().finding(
                         path,
                         (i + 1) as u32,
@@ -113,5 +119,43 @@ impl Rule for HardcodedSecret {
             }
         }
         findings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aws_real_key_fires_and_example_key_is_exempt() {
+        // Arrange: construct both keys at runtime so no contiguous
+        // secret-shaped literal lands in the source (issue #251).
+        let real_body = "IOSFODNN7REALKEY";
+        assert_eq!(real_body.len(), 16);
+        assert!(
+            real_body
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        );
+        assert!(!real_body.ends_with("EXAMPLE"));
+        let real_key = format!("AKIA{}", real_body);
+        let example_key = format!("AKIA{}", "IOSFODNN7EXAMPLE");
+        let rule = HardcodedSecret;
+
+        // Act
+        let real_findings = rule.check(
+            "a.js",
+            &format!("key = \"{}\";\n", real_key),
+            &Policy::default(),
+        );
+        let example_findings = rule.check(
+            "a.js",
+            &format!("key = \"{}\";\n", example_key),
+            &Policy::default(),
+        );
+
+        // Assert
+        assert_eq!(real_findings.len(), 1);
+        assert!(example_findings.is_empty());
     }
 }

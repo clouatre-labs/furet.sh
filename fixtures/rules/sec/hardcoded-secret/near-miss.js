@@ -9,6 +9,9 @@ const config = {
   notAJwt: "eyJhbGciOiJIUzI1NiJ9",
   // Database URL without inline credentials.
   dbUrl: "postgres://localhost:5432/app",
+  // AWS documentation example keys must not fire (issue #251).
+  awsDocExample1: "AKIAIOSFODNN7EXAMPLE",
+  awsDocExample2: "AKIAI44QH8DHBEXAMPLE",
   // Runbook prose quoting the PEM header mid-line must not fire (issue #106).
   runbookNote: "if a line reads \"-----BEGIN RSA PRIVATE KEY-----\" in the logs, rotate the key",
 };
