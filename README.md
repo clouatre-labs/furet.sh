@@ -107,20 +107,23 @@ jobs:
       contents: read
       security-events: write # upload-sarif
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: furet review
         env:
           VERSION: 0.5.6
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
-          url="https://github.com/clouatre-labs/furet.sh/releases/download/v${VERSION}/${asset}"
-          (cd "$RUNNER_TEMP" && curl -fsSLO "$url" && curl -fsSLO "$url.sha256" && sha256sum -c "$asset.sha256" && tar -xzf "$asset")
-          "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review --base "origin/${{ github.base_ref }}" --no-suppress --fail-on warning --output sarif > furet.sarif
-      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+          url="https://github.com/clouatre-labs/furet.sh/releases/download"
+          url="$url/v${VERSION}/${asset}"
+          (cd "$RUNNER_TEMP" && curl -fsSLO "$url" && curl -fsSLO "$url.sha256" \
+            && sha256sum -c "$asset.sha256" && tar -xzf "$asset")
+          "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review \
+            --base "origin/${{ github.base_ref }}" \
+            --no-suppress --fail-on warning --output sarif > furet.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         if: always()
-        with:
-          sarif_file: furet.sarif
+        with: { sarif_file: furet.sarif }
 ```
 
 `furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` for advisory mode. Because `furet-suppress.toml` and `furet.toml` are read from the PR head, a PR could suppress its own findings: pass `--no-suppress` and an explicit `--fail-on` in CI and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
