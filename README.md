@@ -150,7 +150,7 @@ cargo test          # fixture-gate harness validates every rule against its corp
 
 ```sh
 cargo build
-cargo test                                  # unit + fixture-gate tests
+cargo test                                              # unit + fixture-gate tests
 cargo clippy --all-targets --profile ci -- -D warnings  # lint gate, as in CI
 cargo fmt --check
 ```
