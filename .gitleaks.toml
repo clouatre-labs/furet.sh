@@ -1,0 +1,10 @@
+# Secret-scan config for furet.sh (betterleaks 2.x filter format).
+# The fixtures corpus intentionally contains documented example tokens
+# (fixture data for the sec/hardcoded-secret rule, not real secrets),
+# so the scanner discards exactly that one well-known sample token.
+# Everything else still fails the scan.
+# Top-level keys must precede the [extend] table header (TOML scoping).
+filter = '''(finding["rule_id"] == "jwt" || finding["rule_id"] == "generic-api-key") && finding["secret"] matches "^eyJhbGciOiJIUzI1NiJ9\\.eyJzdWIiOiIxMjM0NTY3ODkifQ\\."'''
+
+[extend]
+useDefault = true
