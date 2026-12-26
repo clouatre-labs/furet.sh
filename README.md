@@ -87,14 +87,14 @@ The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-refere
 ## Configuration
 
 - **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (both required for Layer 1): a missing key, `--no-model`, or a failed/timed-out call (10 s, no retries) degrades the run to Layer 0 only, keeping every finding; the token is never logged. Layer 1 sends redacted added lines, but redaction is best-effort, not a privacy boundary — pass `--no-model` for sensitive repos.
-- **`furet.toml`** (optional): policy table, first found wins (`--policy` > repo-root > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)); a fully commented starting point ships at [examples/furet.toml](examples/furet.toml).
+- **`furet.toml`** (optional): policy table, first found wins (`--policy` > repo-root > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)); live examples at [furet.sh/policy](https://furet.sh/policy).
 - **`[environments]` in `furet.toml`** (optional): protected-environment inventory for `wf/env-mismatch`; see SPEC §10.
 - **`furet-suppress.toml`** (optional): accepted findings filtered by `review`; `--record` adds the run's findings; secrets are never suppressible (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
 - **Run log** (always on, best-effort): every `review` run appends one JSONL row to the XDG state dir; field list in SPEC §10.1.
 
 ## Run in CI
 
-This repository's CI dogfoods furet: a `Furet Scan` job builds the release binary and runs `furet scan --fail-on issue --exclude fixtures .` over the repo itself. For your own workflows, download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning. Pin `VERSION` to a release; set the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
+Download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning: pin `VERSION` to a release and set the `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
 
 ```yaml
 name: furet review
@@ -108,28 +108,28 @@ jobs:
       contents: read
       security-events: write # upload-sarif
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
       - name: furet review
         env:
           VERSION: 0.5.6
-          BASE: origin/${{ github.base_ref }}
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
-          url="https://github.com/clouatre-labs/furet.sh/releases/download/v${VERSION}/${asset}"
+          url="https://github.com/clouatre-labs/furet.sh/releases/download"
+          url="$url/v${VERSION}/${asset}"
           (cd "$RUNNER_TEMP" && curl -fsSLO "$url" && curl -fsSLO "$url.sha256" \
             && sha256sum -c "$asset.sha256" && tar -xzf "$asset")
-          "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review --base "$BASE" \
+          "$RUNNER_TEMP/furet-aarch64-unknown-linux-gnu/furet" review \
+            --base "origin/${{ github.base_ref }}" \
             --no-suppress --fail-on warning --output sarif > furet.sarif
-      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      - name: Upload SARIF to Code Scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
-        with:
-          sarif_file: furet.sarif
+        with: { sarif_file: furet.sarif }
 ```
 
-`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` for advisory mode. On pull requests, `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy: pass `--no-suppress` and an explicit `--fail-on` in CI, and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
+`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` for advisory mode. Because `furet-suppress.toml` and `furet.toml` are read from the PR head, a PR could suppress its own findings: pass `--no-suppress` and an explicit `--fail-on` in CI and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
 
 ## Rules
 
@@ -150,7 +150,7 @@ cargo test          # fixture-gate harness validates every rule against its corp
 
 ```sh
 cargo build
-cargo test                                  # unit + fixture-gate tests
+cargo test                                              # unit + fixture-gate tests
 cargo clippy --all-targets --profile ci -- -D warnings  # lint gate, as in CI
 cargo fmt --check
 ```
