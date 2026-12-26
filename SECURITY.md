@@ -24,6 +24,20 @@ Include in your report:
 
 Reporters who follow this process will be credited in the advisory unless they request otherwise.
 
+## Assurance case
+
+Controls in this repository and release pipeline support these claims:
+
+- **Memory and injection safety.** Written entirely in memory-safe Rust; no dynamic code execution and no shell interpolation. Inputs are typed (`clap`) and parsed (`serde`); the only external process invoked is `git`, with fixed explicit arguments (src/diff/mod.rs), so diff content is data, never a command.
+- **Deterministic findings.** Layer 0 rules are fixture-gated: each rule change must pass its positive, negative, and near-miss fixtures, so a rule can only report the defect class it encodes. Accepted findings are recorded in `furet-suppress.toml` with content hashes; line drift invalidates a suppression and hand-written secret suppressions are refused.
+- **Failure containment.** Without API keys the CLI degrades to Layer 0 only; Layer 1 adds a single Clef call whose verdicts (keep/drop/escalate) are applied by a table-driven policy gate (`furet.toml`), never by model prose (SPEC §8, §12).
+- **Supply chain.** Every dependency is pinned in `Cargo.lock`; release builds use `--locked`; `cargo-deny` checks advisories and licenses in CI; Renovate proposes updates; Actions are SHA-pinned and scanned with zizmor and actionlint.
+- **Release integrity.** Release tags are GPG-signed; binaries carry SHA-256 sidecars and SLSA build provenance (`actions/attest-build-provenance`); crates.io publishing uses OIDC trusted publishing from the `release` Environment; the Homebrew formula update verifies the uploaded `.sha256` sidecar.
+- **Credential hygiene.** Layer 0 is keyless by design; the Clef API key is supplied at runtime via environment variables; no credentials in the tree; CI runs a secret scan.
+- **Change control.** Branch rulesets require GPG-signed commits, the DCO, and the aggregate `CI Result` check; `CODEOWNERS` requires maintainer review on all paths and security-reviewer review on workflows.
+
+Residual risk: Clef model output is advisory; Layer 0 findings and gate decisions run in tested, fixture-gated code (`src/rules/`, `src/policy/`), and Layer 1 usage rows are logged for audit (`src/telemetry/`).
+
 ## Scope
 
 This policy applies to code and configuration in this repository.
