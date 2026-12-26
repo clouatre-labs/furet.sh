@@ -225,6 +225,31 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
 
     // Merge Layer 0 findings with deterministic risk_area and optional Layer 1 answers.
     let answers = layer.answers();
+    // Per-finding telemetry (issue #257): one entry per finding with its
+    // rule id and severity; the Layer 1 choice only when the decision
+    // layer ran and produced one decision per finding (len-equality
+    // guard). Skipped/failed layers leave every choice absent.
+    row.findings_detail = findings
+        .iter()
+        .enumerate()
+        .map(|(i, finding)| {
+            let layer1 = match answers {
+                Some(a) if a.finding_decisions.len() == findings.len() => {
+                    match a.finding_decisions[i].choice {
+                        decision::Choice::Keep => Some("keep"),
+                        decision::Choice::Drop => Some("drop"),
+                        decision::Choice::Escalate => Some("escalate"),
+                    }
+                }
+                _ => None,
+            };
+            telemetry::FindingRow {
+                rule: finding.rule_id.clone(),
+                severity: finding.severity.as_str().to_string(),
+                layer1,
+            }
+        })
+        .collect();
     let (verdict, rejected_drops) = policy.apply_gate(&mut findings, risk_area, answers);
     // The run reached the gate: record its verdict and outcome class for
     // the telemetry row (issue #216). Pre-gate errors keep the defaults
