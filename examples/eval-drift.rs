@@ -39,7 +39,7 @@ struct Envelope {
     findings: Vec<FindingDto>,
     // Recorded answers are part of the envelope shape but are not
     // replayed here: the live leg takes fresh answers from decision::call.
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     answers: serde_json::Value,
     expected: Expected,
 }
