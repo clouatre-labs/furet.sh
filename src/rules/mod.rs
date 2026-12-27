@@ -61,6 +61,11 @@ pub trait Rule: Sync {
     fn check_diff(&self, _path: &str, _content: &str, _diff: &[ChangedFile]) -> Vec<Finding> {
         Vec::new()
     }
+    /// Whether `review` runs the rule on this changed file, given its
+    /// post-image content and parsed diff. `scan` has no diff and never asks.
+    fn applies_to_change(&self, _content: &str, _file: &ChangedFile) -> bool {
+        true
+    }
     /// Whether findings are file-level (issue #105): such rules are
     /// exempt from the diff-mode added-lines filter. File-level today:
     /// `hygiene/*` (anchored at line 1), `wf/missing-permission` and

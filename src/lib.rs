@@ -27,5 +27,5 @@ pub mod suppress;
 pub mod telemetry;
 
 #[doc(hidden)]
-/// Minimum tree size to trigger `hygiene/oversize-file` (lines).
+/// Longest file, in lines, that `hygiene/oversize-file` accepts.
 pub const OVERSIZE_FILE_LINES: usize = 400;

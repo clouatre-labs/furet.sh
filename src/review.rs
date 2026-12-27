@@ -125,11 +125,13 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         // untouched lines are not resurrected.
         let unscoped = f.hunks.is_empty();
         let content = contents.read(&f.path, oid)?;
-        for r in rules.iter().filter(|r| r.applies(&f.path)) {
+        for r in rules
+            .iter()
+            .filter(|r| r.applies(&f.path) && r.applies_to_change(&content, f))
+        {
             // Whole-file rules (hygiene/*, wf/missing-permission,
             // wf/pull-request-target) are exempt from the added-lines
-            // filter (issue #105): they fire whenever the file is part of
-            // the diff.
+            // filter (issue #105): they fire on any part of a changed file.
             let whole_file = r.whole_file();
             findings.extend(
                 r.check(&f.path, &content, &policy)
