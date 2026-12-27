@@ -18,7 +18,7 @@
     "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {
-    "verdict": "needs_human",
+    "verdict": "approve",
     "post_gate": [
       {"rule_id": "pay/idempotency-key", "severity": "suggestion"}
     ]

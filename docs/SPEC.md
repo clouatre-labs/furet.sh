@@ -137,7 +137,7 @@ Diff-mode review reports findings only on added lines: a defect on an untouched 
 - A rule is a pure function over file content / diff: no I/O, no clocks, no randomness — fixture-testable. The contract covers both sides of the evidence: `Rule::check` reads file content, and the defaulted `Rule::check_diff` reads the parsed `ChangedFile` list; the harness and `review` perform all diff parsing, so rules stay pure.
 - Rules declare applicability with a path predicate (`Rule::applies`); a workflow rule never runs on `*.rs`.
 - Every rule ships with at least one positive fixture, one negative fixture, and one anti-fixture (near-miss that must NOT fire). Diff-mode rules gate through `*.diff` fixtures parsed by the harness.
-- Layer 0 always runs. No policy key disables a rule or changes its severity; accepted findings go in `furet-suppress.toml` (§10), and the decision layer never drops an `issue` finding.
+- Layer 0 always runs. No policy key disables a rule or changes its severity; accepted findings go in `furet-suppress.toml` (§10), and the decision layer is advisory: it never drops, escalates, or otherwise alters any finding, including an `issue` finding (issue #266).
 
 ## 8. Layer 1 — Decision model (Clef 2)
 
@@ -155,7 +155,7 @@ Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in
 
 `risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
-State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns plus whole PEM private-key blocks (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. A `needs_human` verdict at/above `[gate] needs_human_threshold` or a `[risk]` rule match yielding `request_changes` / `needs_human` fails the gate with exit `1`.
+State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns plus whole PEM private-key blocks (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. Layer 1 is advisory (issue #266): the model's answers are displayed and recorded but never change the findings or the verdict, so the model can never block the run. The verdict comes only from the deterministic `[risk]` rules — a `[risk]` rule match yielding `request_changes` / `needs_human` on a finding at/above its `min_severity` fails the gate with exit `1`; the model's `needs_human` probability (compared against `[gate] needs_human_threshold` for calibration and reporting only) has no gating effect. This supersedes the issue #205 exit-1 promise for Layer 1 only.
 
 ### 8.3 Policy table (furet.toml, versioned)
 
@@ -210,7 +210,7 @@ furet rules list             List rule IDs, severities, confidence, and descript
 | Code | Meaning |
 |---|---|
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
-| 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` |
+| 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` from a config-driven `[risk]` rule (Layer 1 answers are advisory and never gate; supersedes the #205 exit-1 promise for Layer 1 only) |
 | 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, an unparseable diff header, an invalid `furet.toml`, or a corrupt `furet-suppress.toml` on `review` (fail-closed targeting never yields a findings verdict) |
 | 101 | Rust panic — panic strategy stays `unwind` (§12); a panic keeps the Rust exit code 101 and is a bug, never a normal verdict |
 
@@ -231,8 +231,8 @@ Decision: risk_area=money · needs_human=0.88 → verdict: REQUEST_CHANGES
 With `--output json` on `review` or `scan`, stdout is a single self-contained JSON document (`"schema": "furet.report/v1"`) with no prefix or suffix prose:
 
 - Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
-- Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"`), `risk_area`, and `needs_human` (omitted when Layer 1 did not run).
-- Layer 1 outcome (present on `review` JSON): `layer1.status` (`"ran"`, `"failed"`, or `"skipped"`) plus `layer1.rejected_drops` (drops rejected by the Severity::Issue floor). SARIF carries the same outcome as run properties (`layer1Status`, `rejectedDrops`); gate outcome is JSON/text-only, never SARIF results.
+- Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"` — derived only from deterministic `[risk]` rules, never from the advisory model answers), `risk_area`, and `needs_human` (omitted when Layer 1 did not run; reported only, never gating).
+- Layer 1 outcome (present on `review` JSON): `layer1.status` (`"ran"`, `"failed"`, or `"skipped"`) plus `layer1.rejected_drops` (drops rejected by the Severity::Issue floor, counted by simulation since Layer 1 is advisory and findings are never mutated). SARIF carries the same outcome as run properties (`layer1Status`, `rejectedDrops`); gate outcome is JSON/text-only, never SARIF results.
 - Acceptance tracking (present on `review` only when > 0 findings were suppressed): `suppressed` (integer count of findings filtered out by `furet-suppress.toml`), also emitted as the SARIF run property `suppressed`; suppressed findings never appear in `findings` or SARIF `results` and never fail the gate.
 - SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
@@ -348,7 +348,7 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 ### ADR-5 — Deterministic verdicts wired to exit codes (accepted)
 
 **Context.** aptu's verdict was decorative: `request_changes` still posted a review reading "Approved" (audit root cause 4). Furet v0.2 asked questions no consumer read.
-**Decision.** `risk_area` and `needs_human` are classified deterministically; each finding gets keep/drop/escalate; verdicts map to exit codes. Wording versioned (`WORDING_VERSION = 2`, supersedes v1); `--post` and unused questions cut (PRs #70–#71).
+**Decision.** `risk_area` and `needs_human` are classified deterministically; each finding gets keep/drop/escalate; verdicts map to exit codes. Wording versioned (`WORDING_VERSION = 2`, supersedes v1); `--post` and unused questions cut (PRs #70–#71). Amended (#266): Layer 1 is advisory — the model's `needs_human` answer and per-finding keep/drop/escalate choices are displayed and recorded but never change findings or the verdict, and only deterministic `[risk]` rules gate; this supersedes the issue #205 exit-1 promise for Layer 1 only.
 **Consequences.** The gate, not posted prose, is the product; `furet.report/v1` is machine-consumable.
 
 ### ADR-6 — Rejected alternatives (accepted)

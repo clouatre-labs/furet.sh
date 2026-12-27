@@ -26,50 +26,68 @@ fn answers(needs_human: f64) -> DecisionAnswers {
     }
 }
 
+/// Layer 1 is advisory (issue #266): a needs_human answer of 1.0 with no
+/// matching [risk] rule approves; a deterministic [risk] needs_human rule
+/// with a breaching finding still gates to NeedsHuman.
 #[test]
-fn needs_human_above_threshold_is_needs_human_verdict() {
-    let mut findings = vec![finding(Severity::Suggestion)];
+fn needs_human_answer_is_advisory_but_risk_rule_still_gates() {
     let policy = Policy::default();
-    let a = answers(0.80);
+    // Act & Assert: needs_human 1.0 with no [risk] rule match yields Approve.
+    let findings = vec![finding(Severity::Suggestion)];
+    let a = answers(1.0);
     assert_eq!(
-        policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
+        policy.apply_gate(&findings, RiskArea::None, Some(&a)).0,
+        Verdict::Approve
+    );
+    // Act & Assert: a [risk] needs_human rule with a breaching finding
+    // still yields NeedsHuman (deterministic rules keep gating).
+    let text = r#"
+[policy]
+version = 1
+
+[risk]
+ci = { verdict = "needs_human", min_severity = "warning" }
+"#;
+    let (risk_policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
+    assert!(warnings.is_empty());
+    let ci_findings = vec![finding(Severity::Warning)];
+    assert_eq!(
+        risk_policy
+            .apply_gate(&ci_findings, RiskArea::Ci, Some(&a))
+            .0,
         Verdict::NeedsHuman
     );
 }
 
 #[test]
 fn needs_human_below_threshold_approves() {
-    let mut findings = vec![finding(Severity::Suggestion)];
+    let findings = vec![finding(Severity::Suggestion)];
     let policy = Policy::default();
     let a = answers(0.50);
     assert_eq!(
-        policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
+        policy.apply_gate(&findings, RiskArea::None, Some(&a)).0,
         Verdict::Approve
     );
 }
 
 #[test]
 fn money_risk_with_warning_finding_requests_changes() {
-    let mut findings = vec![finding(Severity::Warning)];
+    let findings = vec![finding(Severity::Warning)];
     let policy = Policy::default();
     let a = answers(0.10);
     assert_eq!(
-        policy
-            .apply_gate(&mut findings, RiskArea::Money, Some(&a))
-            .0,
+        policy.apply_gate(&findings, RiskArea::Money, Some(&a)).0,
         Verdict::RequestChanges
     );
 }
 
 #[test]
 fn money_risk_without_matching_finding_approves() {
-    let mut findings = vec![finding(Severity::Info)];
+    let findings = vec![finding(Severity::Info)];
     let policy = Policy::default();
     let a = answers(0.10);
     assert_eq!(
-        policy
-            .apply_gate(&mut findings, RiskArea::Money, Some(&a))
-            .0,
+        policy.apply_gate(&findings, RiskArea::Money, Some(&a)).0,
         Verdict::Approve
     );
 }
@@ -77,14 +95,14 @@ fn money_risk_without_matching_finding_approves() {
 #[test]
 fn layer_zero_routes_risk_area_deterministically() {
     let policy = Policy::default();
-    let mut warning = vec![finding(Severity::Warning)];
+    let warning = vec![finding(Severity::Warning)];
     assert_eq!(
-        policy.apply_gate(&mut warning, RiskArea::Money, None).0,
+        policy.apply_gate(&warning, RiskArea::Money, None).0,
         Verdict::RequestChanges
     );
-    let mut safe = vec![finding(Severity::Warning)];
+    let safe = vec![finding(Severity::Warning)];
     assert_eq!(
-        policy.apply_gate(&mut safe, RiskArea::None, None).0,
+        policy.apply_gate(&safe, RiskArea::None, None).0,
         Verdict::Approve
     );
     assert_eq!(safe[0].severity, Severity::Warning);
@@ -101,94 +119,89 @@ fn with_decisions(
     base
 }
 
+/// Advisory model (issue #266): Drop answers keep every finding with its
+/// recorded severity; the verdict comes only from the deterministic rules.
 #[test]
-fn drop_choice_drops_the_finding() {
+fn drop_answers_keep_every_finding_with_rejected_drops_counted() {
+    // Arrange: Drop answers on an Issue-severity finding and on an Info
+    // finding (#101 floor still counts the rejected override).
     let policy = Policy::default();
-    let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
-    let a = with_decisions(
-        answers(0.0),
-        &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
-    );
-    assert_eq!(
-        policy.apply_gate(&mut findings, RiskArea::None, Some(&a)).0,
-        Verdict::Approve
-    );
-    assert!(findings.is_empty());
-}
-
-#[test]
-fn drop_choice_on_issue_finding_is_kept_and_recorded_as_rejected_override() {
-    // Arrange: the decision layer tries to drop an Issue finding (#101).
-    let policy = Policy::default();
-    let mut findings = vec![finding(Severity::Issue), finding(Severity::Info)];
+    let findings = vec![finding(Severity::Issue), finding(Severity::Info)];
     let a = with_decisions(
         answers(0.0),
         &[crate::decision::Choice::Drop, crate::decision::Choice::Drop],
     );
     // Act
-    let (verdict, rejected) = policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
-    // Assert: the Issue finding survives the drop (severity floor); the
-    // info finding is still dropped and the override is recorded.
-    assert_eq!(findings.len(), 1);
+    let (verdict, rejected) = policy.apply_gate(&findings, RiskArea::None, Some(&a));
+    // Assert: every finding is kept unchanged; the floor-rejected drop on
+    // the Issue finding is still counted; the verdict is Approve (no [risk]
+    // rule matched and the model's answers are advisory).
+    assert_eq!(findings.len(), 2);
     assert_eq!(findings[0].severity, Severity::Issue);
+    assert_eq!(findings[1].severity, Severity::Info);
     assert_eq!(rejected, 1);
-    // The surviving Issue finding fails the gate.
     assert_eq!(verdict, Verdict::Approve);
-    assert!(findings.iter().any(|f| f.severity >= Severity::Issue));
+}
+
+/// Advisory model (issue #266): Escalate answers leave severities
+/// unchanged; no synthetic severity breach can be manufactured by the
+/// model.
+#[test]
+fn escalate_answers_leave_severities_unchanged() {
+    let policy = Policy::default();
+    // A Warning would escalate to Issue under the old model; now it stays.
+    let findings = vec![finding(Severity::Warning), finding(Severity::Issue)];
+    let a = with_decisions(
+        answers(0.0),
+        &[
+            crate::decision::Choice::Escalate,
+            crate::decision::Choice::Escalate,
+        ],
+    );
+    policy.apply_gate(&findings, RiskArea::None, Some(&a));
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert_eq!(findings[1].severity, Severity::Issue);
 }
 
 #[test]
 fn keep_choice_keeps_finding_unchanged() {
     let policy = Policy::default();
-    let mut findings = vec![finding(Severity::Warning)];
+    let findings = vec![finding(Severity::Warning)];
     let a = with_decisions(answers(0.0), &[crate::decision::Choice::Keep]);
-    policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
+    policy.apply_gate(&findings, RiskArea::None, Some(&a));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].severity, Severity::Warning);
 }
 
+/// Advisory model (issue #266): a Drop answer cannot mask a finding, so
+/// the deterministic [risk] rule still routes the verdict.
 #[test]
-fn escalate_choice_survives_and_escalates_one_step_capped() {
+fn kept_findings_still_route_risk_verdict() {
     let policy = Policy::default();
-    // warning -> issue.
-    let mut findings = vec![finding(Severity::Warning)];
-    let a = with_decisions(answers(0.0), &[crate::decision::Choice::Escalate]);
-    policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
+    let findings = vec![finding(Severity::Warning)];
+    let a = with_decisions(answers(0.0), &[crate::decision::Choice::Drop]);
+    assert_eq!(
+        policy.apply_gate(&findings, RiskArea::Money, Some(&a)).0,
+        Verdict::RequestChanges
+    );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].severity, Severity::Issue);
-    // capped at issue
-    let mut findings = vec![finding(Severity::Issue)];
-    policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
-    assert_eq!(findings[0].severity, Severity::Issue);
+    assert_eq!(findings[0].severity, Severity::Warning);
 }
 
 #[test]
 fn skipped_or_mismatched_decisions_keep_all_findings() {
     let policy = Policy::default();
     // No decision layer at all.
-    let mut findings = vec![finding(Severity::Warning)];
-    policy.apply_gate(&mut findings, RiskArea::None, None);
+    let findings = vec![finding(Severity::Warning)];
+    policy.apply_gate(&findings, RiskArea::None, None);
     assert_eq!(findings.len(), 1);
     // Decision present but per-finding answers missing/mismatched.
-    let mut findings = vec![finding(Severity::Warning), finding(Severity::Info)];
+    let findings = vec![finding(Severity::Warning), finding(Severity::Info)];
     let a = with_decisions(answers(0.0), &[crate::decision::Choice::Drop]);
-    policy.apply_gate(&mut findings, RiskArea::None, Some(&a));
+    policy.apply_gate(&findings, RiskArea::None, Some(&a));
     assert_eq!(findings.len(), 2);
     assert_eq!(findings[0].severity, Severity::Warning);
-}
-
-#[test]
-fn dropped_findings_do_not_route_risk_verdict_or_fail_gate() {
-    let policy = Policy::default();
-    let mut findings = vec![finding(Severity::Warning)];
-    let a = with_decisions(answers(0.0), &[crate::decision::Choice::Drop]);
-    assert_eq!(
-        policy
-            .apply_gate(&mut findings, RiskArea::Money, Some(&a))
-            .0,
-        Verdict::Approve
-    );
-    assert!(findings.is_empty());
 }
 
 #[test]
@@ -206,30 +219,30 @@ data = { verdict = "request_changes", min_severity = "suggestion" }
     assert!(warnings.is_empty());
 
     // Act & Assert: ci with Warning triggers NeedsHuman even with low needs_human score.
-    let mut ci_findings = vec![finding(Severity::Warning)];
+    let ci_findings = vec![finding(Severity::Warning)];
     let ci_answers = answers(0.0);
     assert_eq!(
         policy
-            .apply_gate(&mut ci_findings, RiskArea::Ci, Some(&ci_answers))
+            .apply_gate(&ci_findings, RiskArea::Ci, Some(&ci_answers))
             .0,
         Verdict::NeedsHuman
     );
 
     // Act & Assert: ci with Info (below Warning) falls through to Approve.
-    let mut ci_info = vec![finding(Severity::Info)];
+    let ci_info = vec![finding(Severity::Info)];
     assert_eq!(
         policy
-            .apply_gate(&mut ci_info, RiskArea::Ci, Some(&ci_answers))
+            .apply_gate(&ci_info, RiskArea::Ci, Some(&ci_answers))
             .0,
         Verdict::Approve
     );
 
     // Act & Assert: data with Suggestion triggers RequestChanges.
-    let mut data_findings = vec![finding(Severity::Suggestion)];
+    let data_findings = vec![finding(Severity::Suggestion)];
     let data_answers = answers(0.0);
     assert_eq!(
         policy
-            .apply_gate(&mut data_findings, RiskArea::Data, Some(&data_answers))
+            .apply_gate(&data_findings, RiskArea::Data, Some(&data_answers))
             .0,
         Verdict::RequestChanges
     );

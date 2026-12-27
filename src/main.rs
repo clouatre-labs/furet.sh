@@ -20,7 +20,7 @@ mod review;
     name = "furet",
     version,
     about = "Local-first deterministic code review CLI",
-    after_help = "Exit codes: 0 = clean, 1 = findings at/above fail-on or a request_changes/needs_human verdict, 2 = usage or environment error"
+    after_help = "Exit codes: 0 = clean, 1 = findings at/above fail-on or a request_changes/needs_human verdict from a config-driven [risk] rule (Layer 1 answers are advisory and never gate), 2 = usage or environment error"
 )]
 struct Cli {
     #[command(subcommand)]

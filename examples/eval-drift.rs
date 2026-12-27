@@ -246,7 +246,7 @@ fn main() -> ExitCode {
     let mut records = Vec::new();
     let mut drifted = 0usize;
     for env in &loaded {
-        let mut findings: Vec<Finding> = env.findings.iter().map(build_finding).collect();
+        let findings: Vec<Finding> = env.findings.iter().map(build_finding).collect();
         let files = env
             .diff_state
             .as_ref()
@@ -265,8 +265,7 @@ fn main() -> ExitCode {
             }
         };
 
-        let (verdict, _rejected_drops) =
-            policy.apply_gate(&mut findings, risk_area, Some(&answers));
+        let (verdict, _rejected_drops) = policy.apply_gate(&findings, risk_area, Some(&answers));
         let actual = verdict_str(verdict);
         let expected_verdict = env.expected.verdict.as_deref().unwrap_or_default();
         let mut case_drifted = actual != expected_verdict;

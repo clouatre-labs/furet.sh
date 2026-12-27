@@ -91,26 +91,32 @@ impl Default for Policy {
 
 impl Policy {
     /// Merge Layer 0 findings with deterministic `risk_area` and optional
-    /// Layer 1 answers. Returns the verdict and the number of rejected
-    /// `drop` decisions (drops aimed at `Severity::Issue` findings, which
-    /// the severity floor keeps — issue #101). The caller surfaces the
-    /// count in the report so a rejected drop is never invisible.
+    /// Layer 1 answers. Layer 1 is advisory (issue #266): the model's
+    /// answers are displayed and recorded but never change the findings
+    /// or the verdict, so the model can never block. Returns the verdict
+    /// and the number of rejected `drop` decisions (drops aimed at
+    /// `Severity::Issue` findings, which the severity floor would keep —
+    /// issue #101). The caller surfaces the count in the report so a
+    /// rejected drop is never invisible.
     ///
     /// Merge rules:
-    /// 1. Per-finding decisions: `drop` drops the finding (never one at
-    ///    `Severity::Issue` — the severity floor keeps it), `escalate`
-    ///    raises it one step (capped at `issue`), `keep` keeps it.
-    /// 2. A routed `risk_area` with a surviving finding at/above its
-    ///    `min_severity` yields that rule's verdict (`request_changes` or
-    ///    `needs_human`) in both Layer 0 and Layer 1.
-    /// 3. `needs_human` at/above `needs_human_threshold` yields NEEDS_HUMAN.
-    /// 4. Otherwise APPROVE.
+    /// 1. Per-finding answers (`keep`/`drop`/`escalate`) are advisory:
+    ///    every finding is kept with its recorded severity. Rejected
+    ///    drops (drops aimed at `Severity::Issue` findings) are still
+    ///    counted, computed by simulating the severity floor without
+    ///    mutating anything.
+    /// 2. A routed `risk_area` with a finding at/above its
+    ///    `min_severity` yields that rule's verdict (`request_changes`
+    ///    or `needs_human`). Deterministic `[risk]` rules keep gating:
+    ///    they never read the model's answers.
+    /// 3. Otherwise APPROVE. The model's `needs_human` answer is
+    ///    advisory and never moves the verdict or the exit code.
     ///
-    /// When `answers` is `None` (decision layer skipped or failed) every
-    /// finding is kept; drops never happen without a decision layer.
+    /// When `answers` is `None` (decision layer skipped or failed) the
+    /// verdict comes from the deterministic `[risk]` rules alone.
     pub fn apply_gate(
         &self,
-        findings: &mut Vec<Finding>,
+        findings: &[Finding],
         risk_area: RiskArea,
         answers: Option<&DecisionAnswers>,
     ) -> (Verdict, usize) {
@@ -118,45 +124,30 @@ impl Policy {
         if let Some(a) = answers
             && a.finding_decisions.len() == findings.len()
         {
-            let mut kept = Vec::with_capacity(findings.len());
-            for (f, d) in findings.drain(..).zip(&a.finding_decisions) {
-                let mut f = f;
-                match d.choice {
-                    // Severity floor: the decision layer may never remove
-                    // a finding at Severity::Issue; a `drop` aimed at one
-                    // is kept and counted as a rejected override.
-                    crate::decision::Choice::Drop if f.severity < Severity::Issue => continue,
-                    crate::decision::Choice::Drop => rejected_drops += 1,
-                    crate::decision::Choice::Escalate => {
-                        f.severity = f.severity.next_up();
-                    }
-                    crate::decision::Choice::Keep => {}
+            // Severity floor, simulated: a drop aimed at a finding at
+            // `Severity::Issue` would be rejected, so count it. The
+            // findings themselves are never mutated (advisory model).
+            for (f, d) in findings.iter().zip(&a.finding_decisions) {
+                if matches!(d.choice, crate::decision::Choice::Drop)
+                    && f.severity >= Severity::Issue
+                {
+                    rejected_drops += 1;
                 }
-                kept.push(f);
             }
-            *findings = kept;
         }
-        let verdict = self.gate_verdict(findings, risk_area, answers);
+        let verdict = self.gate_verdict(findings, risk_area);
         (verdict, rejected_drops)
     }
 
-    /// Deterministic gate verdict for the (post-drop) findings.
-    fn gate_verdict(
-        &self,
-        findings: &[Finding],
-        risk_area: RiskArea,
-        answers: Option<&DecisionAnswers>,
-    ) -> Verdict {
+    /// Deterministic gate verdict for the (unchanged) findings. Reads
+    /// only the `[risk]` rules and the findings — never the model's
+    /// answers, which are advisory (issue #266).
+    fn gate_verdict(&self, findings: &[Finding], risk_area: RiskArea) -> Verdict {
         if let Some(rule) = self.risk.get(risk_area.as_str())
             && matches!(rule.verdict, Verdict::RequestChanges | Verdict::NeedsHuman)
             && findings.iter().any(|f| f.severity >= rule.min_severity)
         {
             return rule.verdict;
-        }
-        if let Some(a) = answers
-            && a.needs_human >= self.needs_human_threshold
-        {
-            return Verdict::NeedsHuman;
         }
         Verdict::Approve
     }
