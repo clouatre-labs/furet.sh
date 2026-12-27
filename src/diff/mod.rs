@@ -196,10 +196,18 @@ impl Contents {
     /// read: a submodule, or a file unreadable on disk.
     pub fn read(&mut self, path: &str, oid: &str) -> anyhow::Result<String> {
         let bytes = match self {
-            Self::Disk(root) => std::fs::read(root.join(path)).unwrap_or_default(),
             // Asking for a submodule's commit would make a partial clone try
             // to fetch it, and die (#278).
             Self::Blobs(..) if oid.is_empty() => Vec::new(),
+            Self::Disk(root) => {
+                let path = root.join(path);
+                // A symlink's content is its target text, as in its blob; its
+                // target may lie outside the repository or never end (#289).
+                std::fs::read_link(&path)
+                    .map(|target| target.into_os_string().into_encoded_bytes())
+                    .or_else(|_| std::fs::read(&path))
+                    .unwrap_or_default()
+            }
             Self::Blobs(stdin, stdout) => {
                 stdin.write_all(format!("{oid}\n").as_bytes())?;
                 let mut header = String::new();

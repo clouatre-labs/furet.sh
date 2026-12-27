@@ -5,7 +5,7 @@
 
 use crate::common::{
     SECRET_LINE, commit_file, fresh_git_repo, furet, git, git_repo_with_branch_secret, json,
-    stage_file,
+    stage_file, unique_temp_dir,
 };
 use crate::review_staged_json;
 use std::fs;
@@ -232,4 +232,30 @@ fn review_ignores_the_inter_hunk_context_config() {
     assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
     assert_eq!(json(&stdout)["summary"]["total"], 0, "stdout: {stdout}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn review_reads_a_symlinks_target_text_not_its_target() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    // Arrange (#289): one link to a secret outside the repository, one whose
+    // target text is itself a secret and not valid UTF-8.
+    let outside = unique_temp_dir("furet-review-link-out");
+    fs::write(outside.join("evil.py"), SECRET_LINE).unwrap();
+    let dir = fresh_git_repo();
+    symlink(outside.join("evil.py"), dir.join("link.py")).unwrap();
+    let text = [SECRET_LINE.trim_end().as_bytes(), b" # caf\xe9"].concat();
+    symlink(std::ffi::OsStr::from_bytes(&text), dir.join("text.py")).unwrap();
+    git(&dir, &["add", "-A"]);
+    // Act
+    let out = furet(&dir, &["review", "--no-model", "--output", "json"]);
+    let (_, staged, _) = review_staged_json(&dir);
+    // Assert: only the target text is reviewed, as with --staged.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let report = json(&stdout);
+    assert_eq!(report["summary"]["total"], 1, "stdout: {stdout}");
+    assert_eq!(report["findings"][0]["file"], "text.py", "stdout: {stdout}");
+    assert_eq!(stdout, staged);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
 }
