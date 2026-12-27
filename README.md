@@ -136,7 +136,7 @@ jobs:
 
 Twelve rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
 
-- **`hygiene/`**: oversize and generated files
+- **`hygiene/`**: oversize and generated files; `review` flags a text file over 400 lines only when the change creates it or pushes it past the threshold
 - **`wf/`**: GitHub Actions workflow security and hygiene, including removal of permissions blocks in diffs
 - **`sec/`**: secret and token detection, output redacted; test/fixture/eval-data paths (component-exact `tests`, `fixtures`, `lots`) are exempt by design — see [docs/SPEC.md](docs/SPEC.md#10-configuration)
 - **`parse/`**: fail-open parsing and permissive defaults

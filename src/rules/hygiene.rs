@@ -5,6 +5,7 @@
 
 use super::{Rule, RuleMeta};
 use crate::OVERSIZE_FILE_LINES;
+use crate::diff::ChangedFile;
 use crate::findings::{Confidence, Finding, Severity};
 use crate::policy::Policy;
 
@@ -27,7 +28,8 @@ const GENERATED_PATTERNS: &[&str] = &[
 /// smell (issue #106): skipping them keeps the oversize rule high-signal.
 const DATA_PATTERNS: &[&str] = &[".json", ".jsonc", ".lock", ".patch", ".diff", ".svg"];
 
-/// Flag files that exceed a line-count threshold.
+/// Flag files that exceed a line-count threshold; `review` flags only a
+/// text file that the change creates over it or pushes past it.
 pub struct OversizeFile;
 
 impl Rule for OversizeFile {
@@ -48,6 +50,16 @@ impl Rule for OversizeFile {
         // bundles) are routinely huge by construction; a 400-line
         // threshold there is noise, not signal (issue #106).
         !is_data_file(path)
+    }
+
+    fn applies_to_change(&self, content: &str, file: &ChangedFile) -> bool {
+        // Undo the hunks to get the old line count: 0 for a new file, and
+        // unchanged for a diff without hunks (pure rename, binary). The NUL
+        // check covers a binary that git diffs as text.
+        let added: usize = file.hunks.iter().map(|h| h.added).sum();
+        let removed: usize = file.hunks.iter().map(|h| h.removed).sum();
+        let before = (content.lines().count() + removed).saturating_sub(added);
+        before <= OVERSIZE_FILE_LINES && !content.contains('\0')
     }
 
     fn whole_file(&self) -> bool {

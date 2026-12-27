@@ -38,6 +38,10 @@ rule accepts, including the secrets rule's component-wise `tests/` and
 `tests/fixtures.rs::path_applicability_matches_spec`, since the fixture tree
 itself does not live under the paths the rules apply to.
 
+The `hygiene/oversize-file` fixtures have no old state, so they gate what
+`scan` reports. The limit `review` adds, that the change must make the file
+oversize, is tested in `tests/cli/rules/hygiene_whole_file.rs`.
+
 The gate runs under plain `cargo test` with no network and no keys, so it is
 part of the existing CI.
 
