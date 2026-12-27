@@ -2,7 +2,7 @@
 
 Layer 0 rule fixtures. Two trees live here:
 
-- `scan/` — end-to-end fixtures exercised by `tests/cli.rs` via
+- `scan/` — end-to-end fixtures exercised by `tests/cli/` via
   `furet scan`.
 - `rules/<rule-id-with-slashes>/` — per-rule fixture directories exercised by
   the Layer 0 gate in `tests/fixtures.rs`. One directory per registered rule,
@@ -115,15 +115,14 @@ Rows marked `sweep … (not landed)` record issue #114 recall-sweep variants tha
 
 `eval/` holds recorded answer envelopes for the Layer 1 decision model
 (SPEC §8.3), stamped with the question wording they were recorded
-against. The replay harness (`tests/eval_replay.rs`) was removed in
-#103; the corpus stays as calibration data for keyed, on-demand runs.
-Each file is one JSON envelope named after its case:
+against. `tests/eval_replay.rs` replays it offline in `cargo test`;
+`examples/eval-drift.rs` replays it live every week. Both pin
+`Policy::default()` so a local `furet.toml` cannot skew outcomes. Each file is one JSON envelope named after its case:
 
 - `name` — string, must match the filename.
 - `wording_version` — the question wording the answers were recorded
-  against (`decision::WORDING_VERSION`). A future replay harness must fail
-  with a re-record instruction when this does not match, so threshold tuning
-  never replays answers to different question wording.
+  against (`decision::WORDING_VERSION`). Both replays fail with a re-record
+  instruction when this does not match.
 - `findings` — the Layer 0 findings the answers were recorded against,
   each `{rule_id, severity, confidence, file, line, message}`.
 - `answers` — the exact `result.answers` shape consumed by
@@ -131,10 +130,5 @@ Each file is one JSON envelope named after its case:
   `finding_<i>` per-finding choices).
 - `expected` — either `{verdict, post_gate}` (verdict is
   `approve`/`request_changes`/`needs_human`; `post_gate` lists the
-  surviving findings as `{rule_id, severity}` after drops and
-  escalations) or `{error}` with a substring of the expected
-  `parse_answers` failure for malformed-envelope cases. A future replay
-  harness must pin `Policy::default()` explicitly so a local `furet.toml`
-  cannot skew outcomes; it must also stamp `wording_version` on both
-  decision-layer metrics JSONL lines so recorded runs group by question
-  wording.
+  findings as `{rule_id, severity}`, unchanged by the advisory answers) or `{error}` with a substring of the expected
+  `parse_answers` failure for malformed-envelope cases.
