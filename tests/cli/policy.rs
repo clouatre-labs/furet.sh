@@ -153,6 +153,32 @@ fn policy_validate_warns_on_bare_string_fail_on() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The key was removed in issue #295: a file that still sets it loads with
+/// the unknown-key warning, and the effective config no longer shows it.
+#[test]
+fn policy_validate_warns_on_the_removed_needs_human_threshold() {
+    // Arrange
+    let dir = fresh_git_repo();
+    fs::write(
+        dir.join("furet.toml"),
+        "[policy]\nversion = 1\n\n[gate]\nfail_on = [\"warning\"]\nneeds_human_threshold = 0.7\n",
+    )
+    .unwrap();
+    // Act
+    let out = furet(&dir, &["policy", "validate"]);
+    // Assert
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert!(
+        stderr.contains("unknown key \"needs_human_threshold\" in [gate]; ignored"),
+        "stderr: {stderr}"
+    );
+    assert!(!stdout.contains("needs_human_threshold"), "{stdout}");
+    assert!(stdout.contains("\"fail_on\": \"warning\""), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn policy_file_supplies_environments_to_review_and_scan() {
     // Arrange: inventory only in other.toml, or only in the repo-root furet.toml.

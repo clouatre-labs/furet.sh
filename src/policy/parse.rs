@@ -42,7 +42,6 @@ struct PolicyMeta {
 #[derive(Deserialize, Default)]
 struct GateTable {
     fail_on: Option<Lenient<Vec<Lenient<Severity>>>>,
-    needs_human_threshold: Option<Lenient<f64>>,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -134,13 +133,6 @@ pub fn parse_toml(text: &str, source: String) -> anyhow::Result<(Policy, Vec<Str
         ),
         None => {}
     }
-    match file.gate.needs_human_threshold {
-        Some(Lenient::Valid(f)) if (0.0..=1.0).contains(&f) => policy.needs_human_threshold = f,
-        Some(_) => warnings.push(
-            "[gate] needs_human_threshold must be a number in [0.0, 1.0]; ignored".to_string(),
-        ),
-        None => {}
-    }
 
     for (area, rule) in file.risk {
         match rule {
@@ -173,7 +165,6 @@ version = 1
 
 [gate]
 fail_on = ["issue"]
-needs_human_threshold = 0.70
 
 [risk]
 money = { verdict = "request_changes", min_severity = "suggestion" }
@@ -186,7 +177,6 @@ protected = ["production"]
         assert_eq!(policy.version, 1);
         assert_eq!(policy.protected_environments, ["production"]);
         assert_eq!(policy.fail_on, Severity::Issue);
-        assert!((policy.needs_human_threshold - 0.70).abs() < f64::EPSILON);
         assert_eq!(policy.source, "test");
         let money = policy.risk.get("money").unwrap();
         assert_eq!(money.verdict, Verdict::RequestChanges);

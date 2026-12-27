@@ -62,8 +62,6 @@ pub struct Policy {
     pub version: u32,
     /// Lowest severity that makes `furet` exit non-zero.
     pub fail_on: Severity,
-    /// `needs_human` probability kept for calibration; it never gates (SPEC §8.2).
-    pub needs_human_threshold: f64,
     /// Per-risk-area verdict routing.
     pub risk: BTreeMap<String, RiskRule>,
     /// Protected environment names from `[environments]` (`wf/env-mismatch`).
@@ -81,7 +79,6 @@ impl Default for Policy {
         Self {
             version: 1,
             fail_on: Severity::Issue,
-            needs_human_threshold: 0.65,
             risk: BTreeMap::from([("money".into(), rule.clone()), ("auth".into(), rule)]),
             protected_environments: Vec::new(),
             source: "built-in defaults".to_string(),
