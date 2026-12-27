@@ -63,9 +63,6 @@ static CAST_FALLBACK: LazyLock<Regex> = LazyLock::new(|| {
 static NULLISH_CAST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\?\?.*\bas\s+\w+|\bas\s+\w+.*\?\?").expect("valid regex"));
 
-/// Message for an unchecked `??` default combined with a permissive cast.
-const NULLISH_CAST_MSG: &str =
-    "an unchecked nullish default cast (the `??` default is not proven safe for this input)";
 static UNKNOWN_PERMISSIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"_\s*=>\s*true\b",
@@ -139,35 +136,32 @@ impl Rule for FailOpenCast {
         let mut findings = Vec::new();
         let mut last_parse: Option<usize> = None;
         for (i, line) in lines.iter().enumerate() {
-            let kind = if PARSE_CALL.is_match(line) {
+            let is_parse = PARSE_CALL.is_match(line);
+            if is_parse {
                 last_parse = Some(i);
-                if SILENT_DEFAULT.is_match(line) {
-                    // The default value's safety is unknowable; state that.
-                    Some("a silent default (the default is not proven safe for this input)")
-                } else if CAST_FALLBACK.is_match(line) {
-                    Some("a permissive cast fallback (the default is unchecked)")
-                } else if NULLISH_CAST.is_match(line) {
-                    Some(NULLISH_CAST_MSG)
-                } else {
-                    None
-                }
-            } else if NULLISH_CAST.is_match(line) {
-                Some(NULLISH_CAST_MSG)
-            } else if CATCH_LINE.is_match(line) && catch_fallback(&lines, i, last_parse) {
-                Some(
-                    "a catch handler that swallows a parse failure and returns a permissive default",
-                )
-            } else {
-                None
-            };
-            if let Some(kind) = kind {
-                findings.push(self.meta().finding(path,
-                    (i + 1) as u32,
-                    format!(
-                        "parsing failure silently produces a default: this line falls back to {kind}"
-                    ),
-                ));
             }
+            let kind = if is_parse && SILENT_DEFAULT.is_match(line) {
+                // The default value's safety is unknowable; state that.
+                "a silent default (the default is not proven safe for this input)"
+            } else if is_parse && CAST_FALLBACK.is_match(line) {
+                "a permissive cast fallback (the default is unchecked)"
+            } else if NULLISH_CAST.is_match(line) {
+                "an unchecked nullish default cast (the `??` default is not proven safe for this input)"
+            } else if !is_parse
+                && CATCH_LINE.is_match(line)
+                && catch_fallback(&lines, i, last_parse)
+            {
+                "a catch handler that swallows a parse failure and returns a permissive default"
+            } else {
+                continue;
+            };
+            findings.push(self.meta().finding(
+                path,
+                (i + 1) as u32,
+                format!(
+                    "parsing failure silently produces a default: this line falls back to {kind}"
+                ),
+            ));
         }
         findings
     }
@@ -195,17 +189,6 @@ impl Rule for UnknownToPermissive {
 
     fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
         let lines: Vec<&str> = content.lines().collect();
-        let parse_lines: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| {
-                if PARSE_CALL.is_match(l) || is_validate_call(l) {
-                    Some(i)
-                } else {
-                    None
-                }
-            })
-            .collect();
         let mut findings = Vec::new();
         for (i, line) in lines.iter().enumerate() {
             let permissive = UNKNOWN_PERMISSIVE.is_match(line)
@@ -216,7 +199,11 @@ impl Rule for UnknownToPermissive {
             if !permissive {
                 continue;
             }
-            let near_parse = parse_lines.iter().any(|p| p.abs_diff(i) <= CONTEXT_WINDOW);
+            let window =
+                i.saturating_sub(CONTEXT_WINDOW)..=(i + CONTEXT_WINDOW).min(lines.len() - 1);
+            let near_parse = lines[window]
+                .iter()
+                .any(|l| PARSE_CALL.is_match(l) || is_validate_call(l));
             if near_parse {
                 findings.push(self.meta().finding(path,
                     (i + 1) as u32,

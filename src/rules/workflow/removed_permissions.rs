@@ -3,11 +3,12 @@
 
 //! Workflow permissions-removal rule (diff-mode removal evidence).
 
-use super::is_workflow;
+use super::{ADDED_SCOPE, GRANTED_SCOPE, PERMISSIONS_BLOCK, is_workflow};
 use crate::diff::ChangedFile;
 use crate::findings::{Confidence, Finding, Severity};
 use crate::policy::Policy;
 use crate::rules::{Rule, RuleMeta};
+use regex::Regex;
 
 /// Flag diffs that remove a workflow permissions block or a granted
 /// scope (`permissions:` key, `pull-requests/contents: write`, write-all)
@@ -40,26 +41,6 @@ fn hunk_removed_start(header: &str) -> Option<u32> {
     let spec = spec.strip_prefix('-')?;
     let start = spec.split_once(',').map_or(spec, |(s, _)| s);
     start.parse().ok()
-}
-
-/// Whether a removed line is removal evidence. The issue #110 comment
-/// guard runs first: a full-line `#` comment is never evidence, and the
-/// regexes' leading-whitespace anchors reject the commented shapes
-/// regardless of which alternative would match.
-fn is_removal_evidence(line: &str) -> bool {
-    if line.trim_start().starts_with('#') {
-        return false;
-    }
-    super::PERMISSIONS_BLOCK.is_match(line) || super::GRANTED_SCOPE.is_match(line)
-}
-
-/// Whether an added line is a block key or any-value scope, with the same
-/// full-line `#` comment guard first (added-comment shapes are noise).
-fn is_added_evidence(line: &str, re: &regex::Regex) -> bool {
-    if line.trim_start().starts_with('#') {
-        return false;
-    }
-    re.is_match(line)
 }
 
 impl Rule for RemovedPermissions {
@@ -95,37 +76,37 @@ impl Rule for RemovedPermissions {
             // lines) file-wide, across all hunks, before anchoring on
             // removed lines. Block-key removal dominates; only scope-only
             // removal may be silenced by an added any-value scope line.
-            let added = || f.hunks.iter().flat_map(|h| h.added_lines.iter());
-            let added_block = added().any(|l| is_added_evidence(l, &super::PERMISSIONS_BLOCK));
-            let added_scope = added().any(|l| is_added_evidence(l, &super::ADDED_SCOPE));
+            // The patterns anchor on leading whitespace, so a full-line `#`
+            // comment is never evidence on either side (issue #110).
+            let added = |re: &Regex| {
+                f.hunks
+                    .iter()
+                    .flat_map(|h| &h.added_lines)
+                    .any(|l| re.is_match(l))
+            };
             let mut block_removed = false;
-            let mut scope_removed = false;
             let mut anchor: Option<u32> = None;
             for h in &f.hunks {
                 let Some(start) = hunk_removed_start(&h.header) else {
                     continue;
                 };
                 for (i, line) in h.removed_lines.iter().enumerate() {
-                    if is_removal_evidence(line) {
-                        if super::PERMISSIONS_BLOCK.is_match(line) {
-                            block_removed = true;
-                        } else {
-                            scope_removed = true;
-                        }
+                    let block = PERMISSIONS_BLOCK.is_match(line);
+                    if block || GRANTED_SCOPE.is_match(line) {
+                        block_removed |= block;
                         anchor.get_or_insert(start + i as u32);
                         break;
                     }
                 }
             }
-            let silenced = if block_removed {
-                added_block
+            let silencer = if block_removed {
+                &PERMISSIONS_BLOCK
             } else {
-                !scope_removed || added_scope
+                &ADDED_SCOPE
             };
-            if silenced {
-                continue;
-            }
-            if let Some(line) = anchor {
+            if let Some(line) = anchor
+                && !added(silencer)
+            {
                 findings.push(self.meta().finding(
                     &f.path,
                     line,

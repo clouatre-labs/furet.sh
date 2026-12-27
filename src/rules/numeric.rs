@@ -27,7 +27,7 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
 /// Integer literals with `_` separators allowed; `\b` keeps hex `0x…` out
 /// (no word boundary between `x` and the first digit).
 static INT_LITERAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(\d[\d_]*)\b").expect("valid regex"));
+    LazyLock::new(|| Regex::new(r"\b\d[\d_]*\b").expect("valid regex"));
 
 /// Split an identifier into lowercase whole words, treating `_` as a
 /// separator and splitting before uppercase characters (camelCase).
@@ -124,44 +124,42 @@ impl Rule for PercentBounds {
                 let Ok(value): Result<i64, _> = raw.replace('_', "").parse() else {
                     continue;
                 };
-                let lower = id.to_lowercase();
                 if !is_percent_context(id) {
                     continue;
                 }
-                let problem = if lower.contains("bps") && value > BPS_MAX {
-                    Some(format!(
-                        "{value} bps exceeds the {BPS_MAX} bps (= 100%) maximum"
-                    ))
+                let lower = id.to_lowercase();
+                // Physically impossible bps (> 10000 = 100%) stay an Issue;
+                // percent > 100 and negative rates are only statistically
+                // implausible, so they use the rule-level Suggestion
+                // severity (issue #267).
+                let (severity, msg) = if lower.contains("bps") && value > BPS_MAX {
+                    (
+                        Severity::Issue,
+                        format!("{value} bps exceeds the {BPS_MAX} bps (= 100%) maximum"),
+                    )
                 } else if (lower.contains("percent") || lower.contains("pct"))
                     && value > PERCENT_MAX
                 {
-                    Some(format!(
-                        "{value} percent exceeds the {PERCENT_MAX}% maximum"
-                    ))
+                    (
+                        self.meta().severity,
+                        format!("{value} percent exceeds the {PERCENT_MAX}% maximum"),
+                    )
                 } else if value < 0 {
-                    Some(format!("{id} is assigned a negative rate value ({value})"))
+                    (
+                        self.meta().severity,
+                        format!("{id} is assigned a negative rate value ({value})"),
+                    )
                 } else {
-                    None
+                    continue;
                 };
-                if let Some(msg) = problem {
-                    // Physically impossible bps (> 10000 = 100%) stay an
-                    // Issue; percent > 100 and negative rates are only
-                    // statistically implausible, so they use the rule-level
-                    // Suggestion severity (issue #267).
-                    let severity = if lower.contains("bps") && value > BPS_MAX {
-                        Severity::Issue
-                    } else {
-                        Severity::Suggestion
-                    };
-                    findings.push(Finding {
-                        severity,
-                        ..self.meta().finding(
-                            path,
-                            (i + 1) as u32,
-                            format!("percent/bps variable `{id}` out of bounds: {msg}"),
-                        )
-                    });
-                }
+                findings.push(Finding {
+                    severity,
+                    ..self.meta().finding(
+                        path,
+                        (i + 1) as u32,
+                        format!("percent/bps variable `{id}` out of bounds: {msg}"),
+                    )
+                });
             }
         }
         findings
@@ -189,13 +187,16 @@ impl Rule for ConstantOrderOfMagnitude {
     }
 
     fn check(&self, path: &str, content: &str, _policy: &Policy) -> Vec<Finding> {
-        let lines: Vec<&str> = content.lines().collect();
+        let has_context: Vec<bool> = content
+            .lines()
+            .map(|l| !is_comment(l) && TOKEN_CONTEXT.is_match(l))
+            .collect();
         let mut findings = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
+        for (i, line) in content.lines().enumerate() {
             // Lines that themselves name the token context (e.g. `decimals =
             // 18`) are context, not suspects; comments and such lines are
             // skipped to avoid noise.
-            if is_comment(line) || TOKEN_CONTEXT.is_match(line) {
+            if has_context[i] || is_comment(line) {
                 continue;
             }
             // Stablecoin decimals are checked before the context-window
@@ -208,51 +209,29 @@ impl Rule for ConstantOrderOfMagnitude {
                 ));
                 continue;
             }
-            let context: Vec<usize> = lines
+            let near_context = has_context
                 .iter()
-                .enumerate()
                 .skip(i.saturating_sub(MAGNITUDE_WINDOW))
                 .take(2 * MAGNITUDE_WINDOW + 1)
-                .filter_map(|(j, l)| {
-                    if !is_comment(l) && TOKEN_CONTEXT.is_match(l) {
-                        Some(j)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            if context.is_empty() {
+                .any(|&c| c);
+            if !near_context {
                 continue;
             }
-            for cap in INT_LITERAL.captures_iter(line) {
-                let whole = cap.get(0).expect("match 0 exists");
+            for literal in INT_LITERAL.find_iter(line) {
                 // Skip float fragments (`1.5` — do not flag the `5`).
-                let start = whole.start();
-                if start > 0 && line.as_bytes()[start - 1] == b'.' {
+                if line[..literal.start()].ends_with('.') {
                     continue;
                 }
-                let digits = cap
-                    .get(1)
-                    .expect("group 1")
-                    .as_str()
-                    .replace('_', "")
-                    .chars()
-                    .count();
+                let digits = literal.as_str().replace('_', "");
                 // Noise guard: literals with fewer than 5 digits are indices,
                 // counts, or small constants (e.g. `42`), not order-of-
                 // magnitude claims; skip them before the band check.
-                if digits < 5 {
+                if digits.len() < 5 {
                     continue;
                 }
                 // Skip values that overflow u128 (arbitrary-precision or
                 // pathological literals) without flagging them.
-                let Ok(value): Result<u128, _> = cap
-                    .get(1)
-                    .expect("group 1")
-                    .as_str()
-                    .replace('_', "")
-                    .parse()
-                else {
+                let Ok(value) = digits.parse::<u128>() else {
                     continue;
                 };
                 if value <= BAND_LOW || value >= BAND_HIGH {

@@ -81,18 +81,13 @@ impl Rule for OversizeFile {
 pub struct GeneratedFile;
 
 fn is_generated(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
-    GENERATED_PATTERNS
-        .iter()
-        .any(|p| normalized.ends_with(p) || name == *p)
+    GENERATED_PATTERNS.iter().any(|p| path.ends_with(p))
 }
 
 /// Flag paths that look like data rather than reviewable source.
 fn is_data_file(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
-    DATA_PATTERNS.iter().any(|p| normalized.ends_with(p)) || name.contains(".min.")
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    DATA_PATTERNS.iter().any(|p| path.ends_with(p)) || name.contains(".min.")
 }
 
 impl Rule for GeneratedFile {
