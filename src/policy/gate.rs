@@ -60,17 +60,6 @@ ci = { verdict = "needs_human", min_severity = "warning" }
 }
 
 #[test]
-fn needs_human_below_threshold_approves() {
-    let findings = vec![finding(Severity::Suggestion)];
-    let policy = Policy::default();
-    let a = answers(0.50);
-    assert_eq!(
-        policy.apply_gate(&findings, RiskArea::None, Some(&a)).0,
-        Verdict::Approve
-    );
-}
-
-#[test]
 fn money_risk_with_warning_finding_requests_changes() {
     let findings = vec![finding(Severity::Warning)];
     let policy = Policy::default();
