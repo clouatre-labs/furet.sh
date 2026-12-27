@@ -63,11 +63,13 @@ impl Rule for OversizeFile {
             return Vec::new();
         }
         let meta = self.meta();
-        let message =
-            format!("file has {lines} lines, over the {OVERSIZE_FILE_LINES}-line threshold");
+        // Constant message shape (issue #265): the volatile line count
+        // lives in remediation only, so the acceptance fingerprint stays
+        // stable when the file grows.
+        let message = format!("file exceeds the {OVERSIZE_FILE_LINES}-line threshold");
         vec![Finding {
             remediation: format!(
-                "{} (threshold: {OVERSIZE_FILE_LINES} lines)",
+                "{} (current: {lines} lines; threshold: {OVERSIZE_FILE_LINES} lines)",
                 meta.remediation
             ),
             ..meta.finding(path, 1, message)

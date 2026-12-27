@@ -244,3 +244,70 @@ fn review_ignores_hand_written_secret_suppression_with_note() {
     assert!(sarif["runs"][0]["properties"].get("suppressed").is_none());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Oversize-file-shaped file (401 lines, over the 400-line threshold).
+const BIG_PATH: &str = "src/big.py";
+
+fn oversize_file(lines: usize) -> String {
+    (0..lines)
+        .map(|i| format!("def f{i}(): return {i}\n"))
+        .collect()
+}
+
+#[test]
+fn review_record_then_grow_keeps_oversize_file_suppressed() {
+    // Arrange: repo with a committed oversize file (issue #265); record
+    // its acceptance.
+    let dir = git_repo_with_branch_file(BIG_PATH, &oversize_file(401));
+    // Record succeeds (Suggestion severity does not fail the gate).
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--record"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review --record");
+    assert!(out.status.success());
+    assert!(dir.join("furet-suppress.toml").exists(), "no suppress file");
+    // Act: append one line and commit; the fingerprint must stay stable.
+    commit_file(&dir, BIG_PATH, &oversize_file(402));
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
+        .current_dir(&dir)
+        .output()
+        .expect("re-run furet review");
+    // Assert: the finding stays suppressed and the gate passes.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    assert_eq!(parsed["suppressed"], 1);
+    assert_eq!(parsed["summary"]["total"], 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversize_file_message_is_constant_and_count_lands_in_remediation() {
+    // Arrange: repo with a committed oversize file.
+    let dir = git_repo_with_branch_file(BIG_PATH, &oversize_file(401));
+    // Act: review with JSON output.
+    let out = bin()
+        .args(["review", "--base", "main", "--no-model", "--output", "json"])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet review");
+    // Assert: the message embeds no runtime count; remediation carries it.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let finding = &parsed["findings"][0];
+    assert_eq!(finding["rule_id"], "hygiene/oversize-file");
+    let message = finding["message"].as_str().unwrap();
+    assert!(!message.contains("401"), "message: {message}");
+    let remediation = finding["remediation"].as_str().unwrap();
+    assert!(remediation.contains("401"), "remediation: {remediation}");
+    let _ = fs::remove_dir_all(&dir);
+}
