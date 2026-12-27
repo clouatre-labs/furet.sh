@@ -114,7 +114,7 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: furet review
         env:
-          VERSION: 0.5.7
+          VERSION: 0.6.0
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
           url="https://github.com/clouatre-labs/furet.sh/releases/download"
