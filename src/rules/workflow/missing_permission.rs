@@ -77,11 +77,10 @@ impl Rule for MissingPermission {
             let line = line_at(content, usage.start());
             return vec![self.finding(path, line)];
         }
-        // Scope-aware classification (issue #263): read usage passes under
-        // any granted scope; write usage needs a write|all scope; unknown
-        // `gh pr` subcommands fail closed; `gh api` still only needs any
-        // granted scope.
-        let granted = super::GRANTED_SCOPE.is_match(content);
+        // Scope-aware classification (issue #263): with a block present,
+        // `gh pr` reads pass; `gh pr` writes need a write|all scope, and
+        // unknown subcommands fail closed; `gh api` passes, because its
+        // required scope cannot be read from the command reliably.
         let write_scope = super::WRITE_SCOPE.is_match(content);
         for usage in GH_WRITE_USAGE.find_iter(content) {
             // Both shapes are anchored at a line start.
@@ -92,7 +91,7 @@ impl Rule for MissingPermission {
             let satisfied = GH_MENTION
                 .captures_iter(&code)
                 .all(|caps| match caps.name("sub") {
-                    None => granted,
+                    None => true,
                     Some(sub) => {
                         let sub = sub.as_str().to_ascii_lowercase();
                         write_scope || PR_READ_SUBCOMMANDS.contains(&sub.as_str())
@@ -124,7 +123,7 @@ mod tests {
         // Arrange: a quoted ` #` precedes the command that needs a scope.
         for run in [
             r#"echo "PR #1" && gh pr merge 1"#,
-            r#"gh pr view "fix #1" && gh api repos/x/y/releases"#,
+            r#"gh api repos/x/y/issues -f title="fix #1" && gh pr merge 1"#,
         ] {
             let content = format!("permissions:\n  contents: read\nsteps:\n  - run: {run}\n");
             // Act

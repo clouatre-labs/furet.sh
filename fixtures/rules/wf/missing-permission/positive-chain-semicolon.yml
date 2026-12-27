@@ -6,4 +6,4 @@ jobs:
   pr:
     runs-on: ubuntu-26.04-arm
     steps:
-      - run: gh pr diff 1; gh api repos/x/y/releases; gh pr list
+      - run: gh pr diff 1; gh api repos/x/y/releases; gh pr merge 1
