@@ -27,7 +27,7 @@ pub enum Choice {
 /// Per-finding decision from the generated keep/drop/escalate question.
 #[derive(Debug, Clone)]
 pub struct FindingDecision {
-    /// The model's explicit selection; the authoritative gate signal.
+    /// The model's explicit selection.
     pub choice: Choice,
 }
 
@@ -35,10 +35,8 @@ pub struct FindingDecision {
 #[derive(Debug, Clone)]
 pub struct DecisionAnswers {
     pub needs_human: f64,
-    /// One decision per Layer 0 finding, in finding order (gate
-    /// keep/drop/escalate routing on the model's explicit choice). Empty when the run
-    /// had no findings or the envelope omitted the per-finding answers
-    /// (in which case every finding is kept).
+    /// One decision per Layer 0 finding, in finding order. Empty when the
+    /// envelope omitted the per-finding answers.
     pub finding_decisions: Vec<FindingDecision>,
 }
 
@@ -114,17 +112,10 @@ pub fn call(
             .post(&url)
             .header("Authorization", &format!("Bearer {}", creds.token))
             .header("Content-Type", "application/json")
-            .send_json(body)
-            .map_err(|e| anyhow::anyhow!(redact(&e.to_string(), creds)))?;
-        let payload: Value = response
-            .body_mut()
-            .read_json()
-            .map_err(|e| anyhow::anyhow!(redact(&e.to_string(), creds)))?;
+            .send_json(body)?;
+        let payload: Value = response.body_mut().read_json()?;
         if payload.get("success").and_then(Value::as_bool) != Some(true) {
-            anyhow::bail!(redact(
-                "cloudflare returned an unexpected response envelope",
-                creds
-            ));
+            anyhow::bail!("cloudflare returned an unexpected response envelope");
         }
         let answers = payload
             .get("result")
@@ -132,6 +123,7 @@ pub fn call(
             .ok_or_else(|| anyhow::anyhow!("response missing result.answers"))?;
         parse_answers(answers)
     };
+    // The one exit for error text, so every message is redacted.
     run().map_err(|e| redact(&e.to_string(), creds))
 }
 
