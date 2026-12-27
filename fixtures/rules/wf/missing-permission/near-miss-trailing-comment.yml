@@ -1,0 +1,11 @@
+name: trailing-comment
+on: push
+permissions:
+  contents: read
+jobs:
+  pr:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr view 1 # then gh pr merge 1
+      - run: |
+          gh pr checks 1 # gh api comes later

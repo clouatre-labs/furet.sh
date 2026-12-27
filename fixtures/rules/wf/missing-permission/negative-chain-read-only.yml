@@ -1,0 +1,9 @@
+name: chain-read-only
+on: push
+permissions:
+  contents: read
+jobs:
+  pr:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr view 1 && gh pr diff 1 || gh pr checks 1; gh pr list | grep open

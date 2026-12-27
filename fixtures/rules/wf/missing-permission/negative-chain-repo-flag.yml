@@ -1,0 +1,9 @@
+name: chain-repo-flag
+on: push
+permissions:
+  contents: read
+jobs:
+  pr:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr view 1 && gh pr -R o/r view 2 && gh pr --repo o/r list; gh pr --repo=o/r diff 3
