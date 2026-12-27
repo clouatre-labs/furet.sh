@@ -95,48 +95,29 @@ pub fn classify_risk_area(files: &[ChangedFile]) -> RiskArea {
     ];
     const DATA_TERMS: &[&str] = &["migration", "migrations", "schema", "schemas", "database"];
 
-    let has_token = |haystack: &str, terms: &[&str]| -> bool {
-        haystack
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|tok| terms.contains(&tok))
+    let has_token = |text: &str, terms: &[&str]| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| terms.iter().any(|t| tok.eq_ignore_ascii_case(t)))
     };
-
-    let mut has_auth = false;
-    let mut has_ci = false;
-    let mut has_data = false;
-
-    for f in files {
-        let path = f.path.to_ascii_lowercase();
-        if has_token(&path, MONEY_TERMS)
-            || f.hunks
-                .iter()
-                .flat_map(|h| h.added_lines.iter())
-                .any(|line| has_token(&line.to_ascii_lowercase(), MONEY_TERMS))
-        {
-            return RiskArea::Money;
-        }
-        if !has_auth
-            && (has_token(&path, AUTH_TERMS)
+    let path_or_added = |terms: &[&str]| {
+        files.iter().any(|f| {
+            has_token(&f.path, terms)
                 || f.hunks
                     .iter()
-                    .flat_map(|h| h.added_lines.iter())
-                    .any(|line| has_token(&line.to_ascii_lowercase(), AUTH_TERMS)))
-        {
-            has_auth = true;
-        }
-        if !has_ci && path.starts_with(".github/workflows/") {
-            has_ci = true;
-        }
-        if !has_data && (has_token(&path, DATA_TERMS) || path.ends_with(".sql")) {
-            has_data = true;
-        }
-    }
+                    .flat_map(|h| &h.added_lines)
+                    .any(|line| has_token(line, terms))
+        })
+    };
+    let path = |hit: fn(&str) -> bool| files.iter().any(|f| hit(&f.path.to_ascii_lowercase()));
 
-    if has_auth {
+    if path_or_added(MONEY_TERMS) {
+        RiskArea::Money
+    } else if path_or_added(AUTH_TERMS) {
         RiskArea::Auth
-    } else if has_ci {
+    } else if path(|p| p.starts_with(".github/workflows/")) {
         RiskArea::Ci
-    } else if has_data {
+    } else if files.iter().any(|f| has_token(&f.path, DATA_TERMS)) || path(|p| p.ends_with(".sql"))
+    {
         RiskArea::Data
     } else {
         RiskArea::None

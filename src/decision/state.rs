@@ -78,9 +78,7 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding], risk_area: RiskA
                     lines.push(line);
                 }
             }
-            if truncated {
-                diff_truncated = true;
-            }
+            diff_truncated |= truncated;
             if !lines.is_empty() {
                 summary["added_lines"] = json!(lines);
                 summary["truncated"] = json!(truncated);
@@ -88,16 +86,12 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding], risk_area: RiskA
             summary
         })
         .collect();
-    let findings_json: Vec<Value> = findings
-        .iter()
-        .map(|f| serde_json::to_value(f).unwrap_or_else(|_| json!({"rule_id": f.rule_id})))
-        .collect();
     json!({
         "diff": {
             "files": file_summaries,
             "truncated": diff_truncated,
         },
-        "findings": findings_json,
+        "findings": findings,
         "context": {
             "file_count": files.len(),
             "risk_area": risk_area.as_str(),
