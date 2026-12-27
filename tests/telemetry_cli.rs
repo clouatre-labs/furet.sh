@@ -113,31 +113,33 @@ fn review_with_failing_state_log_keeps_output_identical() {
 #[test]
 fn usage_rejection_row_records_usage_class_and_no_verdict() {
     // Arrange: a repo like the row test, but invoked with an option-like
-    // `--base` value in the clap-permitted equals form (issue #99 guard,
-    // issue #216 row class; mirrors tests/cli/exit_contract.rs:62).
+    // or empty (#304) `--base` value in the clap-permitted equals form
+    // (issue #99 guard, issue #216 row class; mirrors tests/cli/exit_contract.rs:62).
     let dir = git_repo_with_branch_secret();
-    let state = unique_temp_dir("furet-test-state-usage-row");
-    // Act
-    let out = bin()
-        .args(["review", "--base=-x"])
-        .env("XDG_STATE_HOME", &state)
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review --base -x");
-    // Assert: exit 2 and one row with the usage class, no verdict.
-    assert_eq!(out.status.code(), Some(2));
-    let log_dir = state.join("furet");
-    let mut entries = fs::read_dir(&log_dir).expect("state log dir");
-    let entry = entries.next().expect("one log file").expect("log entry");
-    assert!(entries.next().is_none(), "exactly one log file");
-    let content = fs::read_to_string(entry.path()).expect("read log");
-    let lines: Vec<&str> = content.lines().collect();
-    assert_eq!(lines.len(), 1, "exactly one row: {content}");
-    let row: serde_json::Value = serde_json::from_str(lines[0]).expect("parse row");
-    assert_eq!(row["exit_code"], 2);
-    assert_eq!(row["exit_class"], "usage");
-    assert_eq!(row["verdict"], "none");
-    assert_eq!(row["decision_layer"], "skipped");
+    for base in ["--base=-x", "--base="] {
+        let state = unique_temp_dir("furet-test-state-usage-row");
+        // Act
+        let out = bin()
+            .args(["review", base])
+            .env("XDG_STATE_HOME", &state)
+            .current_dir(&dir)
+            .output()
+            .expect("run furet review");
+        // Assert: exit 2 and one row with the usage class, no verdict.
+        assert_eq!(out.status.code(), Some(2));
+        let log_dir = state.join("furet");
+        let mut entries = fs::read_dir(&log_dir).expect("state log dir");
+        let entry = entries.next().expect("one log file").expect("log entry");
+        assert!(entries.next().is_none(), "exactly one log file");
+        let content = fs::read_to_string(entry.path()).expect("read log");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 1, "exactly one row: {content}");
+        let row: serde_json::Value = serde_json::from_str(lines[0]).expect("parse row");
+        assert_eq!(row["exit_code"], 2);
+        assert_eq!(row["exit_class"], "usage");
+        assert_eq!(row["verdict"], "none");
+        assert_eq!(row["decision_layer"], "skipped");
+        let _ = fs::remove_dir_all(&state);
+    }
     let _ = fs::remove_dir_all(&dir);
-    let _ = fs::remove_dir_all(&state);
 }
