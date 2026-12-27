@@ -3,10 +3,13 @@
 
 //! Scan-targeting and scan-exit tests split from tests/cli.rs (issue #209).
 
-use crate::common::{bin, fresh_git_repo, git, json};
+use crate::common::{
+    SECRET_LINE, bin, commit_file, fresh_git_repo, furet, git, json, unique_temp_dir,
+};
 use crate::fixtures_dir;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn empty_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("furet-test-empty-{}", std::process::id()));
@@ -223,4 +226,69 @@ fn scan_in_git_repo_does_not_follow_symlinks() {
     assert!(!stdout.contains("_link.py"), "stdout: {stdout}");
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&outside);
+}
+
+/// `(file, line)` of every finding of a whole-tree JSON scan of `dir`.
+fn scanned(dir: &Path) -> Vec<(String, u64)> {
+    let out = furet(dir, &["scan", "--output", "json"]);
+    let report = json(&String::from_utf8_lossy(&out.stdout));
+    let findings = report["findings"].as_array().expect("findings array");
+    findings
+        .iter()
+        .map(|f| {
+            (
+                f["file"].as_str().unwrap().into(),
+                f["line"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn scan_reads_a_conflicted_file_once() {
+    // Arrange (#290): three index stages for `a.py`, plus untracked and
+    // tracked neighbors that sort on either side of it.
+    let dir = fresh_git_repo();
+    commit_file(&dir, "a.py", "base\n");
+    commit_file(&dir, "a.pyi", SECRET_LINE);
+    git(&dir, &["checkout", "-b", "other"]);
+    commit_file(&dir, "a.py", "other\n");
+    git(&dir, &["checkout", "main"]);
+    commit_file(&dir, "a.py", "main\n");
+    let merge = ["merge", "--no-gpg-sign", "other"];
+    let merged = Command::new("git").current_dir(&dir).args(merge).output();
+    assert!(!merged.unwrap().status.success(), "expected a conflict");
+    for path in ["a.p", "a.py", "a.pyc.py"] {
+        fs::write(dir.join(path), SECRET_LINE).unwrap();
+    }
+    // Act
+    let findings = scanned(&dir);
+    // Assert
+    let expected = ["a.p", "a.py", "a.pyc.py", "a.pyi"].map(|f| (f.to_string(), 1));
+    assert_eq!(findings, expected);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_decodes_text_lossily_and_skips_binaries() {
+    // Arrange (#291): a Latin-1 comment, the same with a NUL far past the
+    // start (as in a PDF), and valid UTF-8 with an early NUL.
+    let latin1 = [b"# caf\xe9\n", SECRET_LINE.as_bytes()].concat();
+    let binary = [latin1.as_slice(), &[b' '; 9000], b"\0"].concat();
+    let utf8_nul = [b"\0\n", SECRET_LINE.as_bytes()].concat();
+    let repo = fresh_git_repo();
+    let plain = unique_temp_dir("furet-scan-plain");
+    for dir in [&repo, &plain] {
+        fs::write(dir.join("binary.py"), &binary).unwrap();
+        fs::write(dir.join("latin1.py"), &latin1).unwrap();
+        fs::write(dir.join("utf8_nul.py"), &utf8_nul).unwrap();
+    }
+    // Act
+    let (in_repo, outside_repo) = (scanned(&repo), scanned(&plain));
+    // Assert
+    let expected = ["latin1.py", "utf8_nul.py"].map(|f| (f.to_string(), 2));
+    assert_eq!(in_repo, expected);
+    assert_eq!(outside_repo, expected);
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&plain);
 }
