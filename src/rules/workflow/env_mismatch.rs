@@ -45,21 +45,16 @@ impl Rule for EnvMismatch {
             return Vec::new();
         }
         let mut findings = Vec::new();
-        let mut used = Vec::new();
         for re in [&ENV_INLINE, &ENV_BLOCK] {
             for cap in re.captures_iter(content) {
-                let whole = cap.get(0).expect("match 0 exists");
-                let name = cap.get(1).expect("group 1 exists").as_str().trim();
-                let line = line_at(content, whole.start());
-                used.push((name.to_string(), line));
-            }
-        }
-        for (name, line) in used {
-            if !policy.protected_environments.iter().any(|p| p == &name) {
-                let msg = format!(
-                    "environment `{name}` is not declared in the [environments] table of furet.toml; add it to the protected inventory or use a declared environment"
-                );
-                findings.push(self.meta().finding(path, line, msg));
+                let name = &cap[1];
+                if !policy.protected_environments.iter().any(|p| p == name) {
+                    let line = line_at(content, cap.get(0).expect("match 0 exists").start());
+                    let msg = format!(
+                        "environment `{name}` is not declared in the [environments] table of furet.toml; add it to the protected inventory or use a declared environment"
+                    );
+                    findings.push(self.meta().finding(path, line, msg));
+                }
             }
         }
         findings

@@ -24,16 +24,10 @@ static GH_WRITE_USAGE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 
-/// `gh pr` subcommands that mutate pull request state (issue #263). The
+/// `gh pr` subcommands that only read pull request data (issue #263). The
 /// list is a heuristic: per-gh-command token scopes are not officially
-/// documented, so it is pinned by fixtures.
-const PR_WRITE_SUBCOMMANDS: [&str; 8] = [
-    "create", "merge", "edit", "close", "reopen", "comment", "review", "ready",
-];
-
-/// `gh pr` subcommands that only read pull request data (issue #263).
-/// Anything outside this list (and the write list) is treated as write
-/// usage: unknown subcommands fail closed.
+/// documented, so it is pinned by fixtures. Any other subcommand, known or
+/// not, is write usage: unknown subcommands fail closed.
 const PR_READ_SUBCOMMANDS: [&str; 5] = ["view", "list", "status", "diff", "checks"];
 
 /// The `gh pr <sub>` token on `line`, lowercased, if any.
@@ -87,37 +81,24 @@ impl Rule for MissingPermission {
         let granted = super::GRANTED_SCOPE.is_match(content);
         let write_scope = super::WRITE_SCOPE.is_match(content);
         for caps in GH_WRITE_USAGE.captures_iter(content) {
+            // Both shapes are anchored at a line start.
             let start = caps.get(0).expect("match 0").start();
-            let line_start = content[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            let line_end = content[start..]
-                .find('\n')
-                .map(|i| start + i)
-                .unwrap_or(content.len());
-            let line_text = &content[line_start..line_end];
+            let line_text = content[start..].lines().next().unwrap_or_default();
             let cmd = caps
                 .name("cmd_run")
                 .or_else(|| caps.name("cmd_bare"))
                 .expect("command group")
                 .as_str();
-            let needs_write = match cmd {
-                "api" => {
-                    if granted {
-                        continue;
-                    }
-                    true
+            let satisfied = match cmd {
+                "api" => granted,
+                _ => {
+                    write_scope
+                        || gh_pr_subcommand(line_text)
+                            .is_some_and(|sub| PR_READ_SUBCOMMANDS.contains(&sub.as_str()))
                 }
-                _ => match gh_pr_subcommand(line_text).as_deref() {
-                    Some(sub) if PR_READ_SUBCOMMANDS.contains(&sub) => {
-                        continue;
-                    }
-                    Some(sub) if PR_WRITE_SUBCOMMANDS.contains(&sub) => !write_scope,
-                    // Unknown subcommand: fail closed (write usage).
-                    _ => !write_scope,
-                },
             };
-            if needs_write {
-                let line = line_at(content, start);
-                return vec![self.finding(path, line)];
+            if !satisfied {
+                return vec![self.finding(path, line_at(content, start))];
             }
         }
         Vec::new()
