@@ -96,15 +96,32 @@ impl Report {
     }
 
     /// Human-readable text rendering.
+    ///
+    /// Message and fix lines word-wrap at the terminal width (80 when stdout
+    /// is not a tty), so no line ever breaks mid-word; continuation lines
+    /// hang under the text they continue.
     pub fn render_text(&self) -> String {
+        let width = textwrap::termwidth();
         let mut out = String::new();
         for f in &self.findings {
             out.push_str(&format!(
                 "{}  {}  {}:{}\n",
                 f.severity, f.rule_id, f.file, f.line
             ));
-            out.push_str(&format!("  {}\n", f.message));
-            out.push_str(&format!("  fix: {}\n", f.remediation));
+            out.push_str(&textwrap::fill(
+                &f.message,
+                textwrap::Options::new(width)
+                    .initial_indent("  ")
+                    .subsequent_indent("  "),
+            ));
+            out.push('\n');
+            out.push_str(&textwrap::fill(
+                &f.remediation,
+                textwrap::Options::new(width)
+                    .initial_indent("  fix: ")
+                    .subsequent_indent("      "),
+            ));
+            out.push('\n');
         }
         out.push_str(&format!(
             "\n{} finding(s): {}\n",
@@ -239,6 +256,79 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+    }
+
+    /// Text output word-wraps the message at word boundaries with a hanging
+    /// indent, so normal sentences never break mid-word (issue #324).
+    #[test]
+    fn text_output_wraps_message_at_word_boundaries() {
+        // Arrange: a finding whose message exceeds the width, as in the demo.
+        let long = "workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy".to_string();
+        let report = Report::new(vec![crate::findings::Finding {
+            rule_id: "wf/missing-permission".to_string(),
+            severity: crate::findings::Severity::Issue,
+            confidence: crate::findings::Confidence::High,
+            file: ".github/workflows/release.yml".to_string(),
+            line: 9,
+            message: long,
+            remediation: "see the linked authority".to_string(),
+            authority: "https://example.invalid".to_string(),
+            origin: crate::findings::Origin::Rule,
+        }]);
+        // Act
+        let text = report.render_text();
+        // Assert: the 80-column non-tty wrap breaks only at word boundaries;
+        // this first line matches the captured CLI output exactly.
+        let message_lines: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.starts_with("  fix:"))
+            .collect();
+        assert_eq!(
+            message_lines[0],
+            "  workflow runs `gh` commands implying write scopes but declares no permissions"
+        );
+        assert!(message_lines.len() > 1);
+        for line in &message_lines {
+            assert!(line.chars().count() <= textwrap::termwidth());
+            assert!(line.starts_with("  "));
+        }
+    }
+
+    /// A single token longer than the whole width cannot wrap at a word
+    /// boundary; it is split across in-width lines instead of overflowing.
+    #[test]
+    fn text_output_splits_words_longer_than_the_width() {
+        // Arrange: one 100-character word with no spaces.
+        let token = "a".repeat(100);
+        let report = Report::new(vec![crate::findings::Finding {
+            rule_id: "hygiene/oversize-file".to_string(),
+            severity: crate::findings::Severity::Info,
+            confidence: crate::findings::Confidence::High,
+            file: "src/generated.rs".to_string(),
+            line: 1,
+            message: token.clone(),
+            remediation: "split the file".to_string(),
+            authority: "https://example.invalid".to_string(),
+            origin: crate::findings::Origin::Rule,
+        }]);
+        // Act
+        let text = report.render_text();
+        // Assert: the token is split into in-width lines, each hanging under
+        // the two-space indent: a full first line, then the remainder.
+        let width = textwrap::termwidth();
+        let message_lines: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.starts_with("  fix:"))
+            .collect();
+        assert_eq!(
+            message_lines,
+            vec![
+                format!("  {}", "a".repeat(width - 2)),
+                format!("  {}", "a".repeat(token.len() - (width - 2))),
+            ]
+        );
     }
 
     #[test]

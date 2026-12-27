@@ -217,12 +217,16 @@ furet rules list             List rule IDs, severities, confidence, and descript
 ```text
 decision layer: on — diff sent to Cloudflare Workers AI
 issue  wf/missing-permission  .github/workflows/payout.yml:31
-  workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
+  workflow runs `gh` commands implying write scopes but declares no permissions
+  block granting them; the GITHUB_TOKEN falls back to the default (often too
+  broad) policy
   fix: see the linked authority for the recommended fix
 
 1 finding(s): issue=1
 Decision: risk_area=money · needs_human=0.88 → verdict: REQUEST_CHANGES
 ```
+
+Message and fix lines word-wrap at the terminal width (80 when stdout is not a tty) so breaks land on word boundaries, with continuation lines indented under the text they continue; a token longer than the whole width is split across lines rather than overflowing.
 
 ### Agent contract (`furet.report/v1`)
 
