@@ -64,16 +64,11 @@ Exit codes: `0` = clean/approved, `1` = findings at/above `--fail-on` or a `requ
 $ furet review --base main
 decision layer: on — diff sent to Cloudflare Workers AI
 issue  wf/missing-permission  .github/workflows/release.yml:24
-  workflow runs `gh` commands implying write scopes but declares no permissions
-  block granting them; the GITHUB_TOKEN falls back to the default (often too
-  broad) policy
+  workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
   fix: see the linked authority for the recommended fix
 suggestion  parse/fail-open-cast  src/config.ts:41
-  parsing failure silently produces a default: this line falls back to an
-  unchecked nullish default cast (the `??` default is not proven safe for this
-  input)
-  fix: handle the parse failure explicitly (propagate, reject, or log) instead
-      of silently defaulting
+  parsing failure silently produces a default: this line falls back to an unchecked nullish default cast (the `??` default is not proven safe for this input)
+  fix: handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting
 
 2 finding(s): issue=1, suggestion=1
 Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
