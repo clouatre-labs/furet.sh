@@ -1,0 +1,11 @@
+name: only-commented-refs
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      # never use refs/pull/1/head here
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # nor gh pr checkout
+      - run: make test

@@ -65,19 +65,16 @@ impl Rule for PullRequestTarget {
         if !PR_TARGET_TRIGGER.is_match(content) {
             return Vec::new();
         }
-        let Some(checkout) = UNTRUSTED_CHECKOUT.find(content) else {
+        // A match on a commented-out line (issue #110) is not evidence, and
+        // must not hide a real checkout below it (issue #285): take the
+        // first match with real code before it on its line. A trailing
+        // comment after a real checkout call still fires.
+        let Some(checkout) = UNTRUSTED_CHECKOUT.find_iter(content).find(|m| {
+            let line_start = content[..m.start()].rfind('\n').map_or(0, |i| i + 1);
+            !content[line_start..m.start()].trim_start().starts_with('#')
+        }) else {
             return Vec::new();
         };
-        // A match on a commented-out line (issue #110) is not evidence:
-        // only fire when real code precedes the match on its line. A
-        // trailing comment after a real checkout call still fires.
-        let line_start = content[..checkout.start()].rfind('\n').map_or(0, |i| i + 1);
-        let is_commented = content[line_start..checkout.start()]
-            .trim_start()
-            .starts_with('#');
-        if is_commented {
-            return Vec::new();
-        }
         if !RUN_STEP.is_match(content) {
             return Vec::new();
         }
@@ -103,5 +100,18 @@ mod line_tests {
         // Assert: line 8, not the line after.
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].line, 8);
+    }
+
+    #[test]
+    fn checkout_after_a_commented_ref_reports_the_checkout_line() {
+        // Arrange: a full-line comment names a ref above a checkout whose
+        // own line holds a ` #` inside escaped quotes.
+        let rule = PullRequestTarget;
+        let content = "on:\n  pull_request_target:\njobs:\n  build:\n    steps:\n      # not refs/pull/1/head\n      - run: \"echo \\\"Testing PR #1\\\" && gh pr checkout 1\"\n";
+        // Act
+        let findings = rule.check(".github/workflows/w.yml", content, &Policy::default());
+        // Assert: the checkout on line 7, not the comment.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 7);
     }
 }
