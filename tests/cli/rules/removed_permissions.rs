@@ -114,3 +114,71 @@ fn review_block_removal_with_unrelated_added_scope_elsewhere_still_fires() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Workflow with a top-level `permissions: {}` and three jobs that each
+/// carry their own block, the shape the tests below edit.
+const THREE_JOBS: &str = "name: ci\non: push\npermissions: {}\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: make lint\n  coverage:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: make coverage\n  test:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: make test\n";
+const COVERAGE_JOB: &str = "  coverage:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: make coverage\n";
+const TEST_JOB_HEAD: &str =
+    "  test:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n";
+const TEST_JOB_HEAD_STRIPPED: &str = "  test:\n    runs-on: ubuntu-latest\n";
+
+/// Review a staged edit of `THREE_JOBS` to `after`; return the exit code
+/// and the number of `wf/removed-permissions` findings.
+fn review_three_jobs_edit(after: &str) -> (i32, usize) {
+    assert_ne!(after, THREE_JOBS, "the edit must change the workflow");
+    let dir = fresh_git_repo();
+    commit_file(&dir, ".github/workflows/ci.yml", THREE_JOBS);
+    stage_file(&dir, ".github/workflows/ci.yml", after);
+    let (code, stdout, _) = review_staged_json(&dir);
+    let count = json(&stdout)["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule_id"] == "wf/removed-permissions")
+        .count();
+    let _ = fs::remove_dir_all(&dir);
+    (code, count)
+}
+
+#[test]
+fn review_deleted_job_with_its_block_stays_silent() {
+    // Arrange: `coverage` is deleted; `lint` and `test` keep their blocks.
+    let after = THREE_JOBS.replace(COVERAGE_JOB, "");
+    // Act
+    let result = review_three_jobs_edit(&after);
+    // Assert
+    assert_eq!(result, (0, 0));
+}
+
+#[test]
+fn review_deleted_job_and_stripped_remaining_job_fires() {
+    // Arrange: `coverage` is deleted and `test` loses its block.
+    let after = THREE_JOBS
+        .replace(COVERAGE_JOB, "")
+        .replace(TEST_JOB_HEAD, TEST_JOB_HEAD_STRIPPED);
+    // Act
+    let (_, count) = review_three_jobs_edit(&after);
+    // Assert
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn review_removed_top_level_block_fires_although_jobs_keep_theirs() {
+    // Arrange: only the top-level block is removed.
+    let after = THREE_JOBS.replace("permissions: {}\n", "");
+    // Act
+    let (_, count) = review_three_jobs_edit(&after);
+    // Assert
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn review_block_removed_from_a_staying_job_fires() {
+    // Arrange: no job is deleted; `test` loses its block.
+    let after = THREE_JOBS.replace(TEST_JOB_HEAD, TEST_JOB_HEAD_STRIPPED);
+    // Act
+    let (_, count) = review_three_jobs_edit(&after);
+    // Assert
+    assert_eq!(count, 1);
+}

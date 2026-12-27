@@ -145,7 +145,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
             // Diff-mode removal evidence (wf/removed-permissions): the
             // parsed ChangedFile is passed as-is; `removed_lines` stays
             // internal to rule invocation and never enters any payload.
-            findings.extend(r.check_diff(&f.path, std::slice::from_ref(f)));
+            findings.extend(r.check_diff(&f.path, &content, std::slice::from_ref(f)));
         }
     }
 

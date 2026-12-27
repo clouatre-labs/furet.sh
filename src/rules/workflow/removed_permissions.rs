@@ -21,6 +21,12 @@ use regex::Regex;
 /// added scope line carries any value — a `write` -> `read` hardening is
 /// a fix, not a regression.
 ///
+/// A removed block is silent when the post-image keeps its top-level block
+/// and every job has its own (#300): the block left with a deleted job.
+/// Deleting a job still warns when a remaining job inherits the top-level
+/// block, when another mapping follows `jobs:`, or when job ids are not
+/// indented by two spaces.
+///
 /// Documented limitations: a scope legitimately moved between jobs in one
 /// diff is silenced by the file-wide added-line check, and removing a
 /// single scope line with no added scope line anywhere (block kept in
@@ -41,6 +47,23 @@ fn hunk_removed_start(header: &str) -> Option<u32> {
     let spec = spec.strip_prefix('-')?;
     let start = spec.split_once(',').map_or(spec, |(s, _)| s);
     start.parse().ok()
+}
+
+/// Whether the workflow keeps its top-level block and every job its own.
+fn every_job_keeps_a_block(content: &str) -> bool {
+    let Some((_, jobs)) = content.split_once("\njobs:") else {
+        return false;
+    };
+    let ids = jobs
+        .lines()
+        .filter_map(|l| l.strip_prefix("  "))
+        .filter(|l| l.starts_with(|c: char| !c.is_whitespace() && c != '#'))
+        .count();
+    let blocks = jobs
+        .lines()
+        .filter(|l| l.starts_with("    permissions:"))
+        .count();
+    ids > 0 && ids == blocks && content.lines().any(|l| l.starts_with("permissions:"))
 }
 
 impl Rule for RemovedPermissions {
@@ -66,7 +89,7 @@ impl Rule for RemovedPermissions {
         Vec::new()
     }
 
-    fn check_diff(&self, _path: &str, diff: &[ChangedFile]) -> Vec<Finding> {
+    fn check_diff(&self, _path: &str, content: &str, diff: &[ChangedFile]) -> Vec<Finding> {
         let mut findings = Vec::new();
         for f in diff {
             if !self.applies(&f.path) {
@@ -106,6 +129,7 @@ impl Rule for RemovedPermissions {
             };
             if let Some(line) = anchor
                 && !added(silencer)
+                && !(block_removed && every_job_keeps_a_block(content))
             {
                 findings.push(self.meta().finding(
                     &f.path,
