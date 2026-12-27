@@ -63,6 +63,27 @@ fn review_rejects_base_starting_with_dash_before_any_git_invocation() {
 }
 
 #[test]
+fn review_rejects_an_empty_base_or_reference() {
+    // Arrange (#304): git reads an empty side of `...` as HEAD, so an unset
+    // CI variable would compare HEAD with itself and pass.
+    let dir = git_repo_with_branch_secret();
+    for (refs, name) in [
+        (["--base", ""].as_slice(), "--base"),
+        (&["--base", " "], "--base"),
+        (&["--base", "main", ""], "REFERENCE"),
+    ] {
+        // Act
+        let out = furet(&dir, &[&["review", "--no-model"], refs].concat());
+        // Assert: usage error naming the argument.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{refs:?} stderr: {stderr}");
+        let message = format!("{name} must be a ref, not empty");
+        assert!(stderr.contains(&message), "{refs:?} stderr: {stderr}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn review_outside_a_git_repo_exits_two_not_one() {
     // Arrange: a plain temp directory, no git repo.
     let dir = std::env::temp_dir().join(format!("furet-norepo-{}", std::process::id()));

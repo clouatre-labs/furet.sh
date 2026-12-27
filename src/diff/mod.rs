@@ -85,6 +85,9 @@ pub fn changed_files(
         // default ±3 context lines around them.
         "--patch",
         "--unified=0",
+        // Override diff.interHunkContext, which would merge hunks across
+        // untouched lines (#305).
+        "--inter-hunk-context=0",
         "--no-color",
         "--no-ext-diff",
         // Diff raw content: a textconv driver that changes line counts would

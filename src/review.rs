@@ -81,6 +81,14 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         row.exit_class = "usage";
         anyhow::bail!("--base must be a ref, not an option (got {b:?})");
     }
+    // git reads an empty side of `...` as HEAD, so an unset CI variable would
+    // diff HEAD against itself and pass every change (#304).
+    for (name, value) in [("--base", &args.base), ("REFERENCE", &args.reference)] {
+        if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
+            row.exit_class = "usage";
+            anyhow::bail!("{name} must be a ref, not empty");
+        }
+    }
     let (policy, notes) = policy::load(args.policy.as_deref(), &repo_root)?;
     for note in notes {
         eprintln!("{note}");

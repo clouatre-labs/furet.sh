@@ -217,3 +217,19 @@ fn review_unknown_base_exits_two_even_when_a_file_has_that_name() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn review_ignores_the_inter_hunk_context_config() {
+    // Arrange (#305): the edits surround an existing defect, and the setting
+    // would merge both hunks across it.
+    let dir = fresh_git_repo();
+    commit_file(&dir, "a.py", format!("a\n{SECRET_LINE}b\n"));
+    git(&dir, &["config", "diff.interHunkContext", "10"]);
+    stage_file(&dir, "a.py", format!("x\n{SECRET_LINE}y\n"));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert
+    assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
+    assert_eq!(json(&stdout)["summary"]["total"], 0, "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
