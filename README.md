@@ -6,17 +6,12 @@
   <a href="https://api.reuse.software/info/github.com/clouatre-labs/furet.sh"><img alt="REUSE" src="https://img.shields.io/reuse/compliance/github.com/clouatre-labs/furet.sh?style=for-the-badge" height="28"></a>
   <a href="https://slsa.dev"><img alt="SLSA Level 3" src="https://img.shields.io/badge/SLSA-Level%203-green?style=for-the-badge" height="28"></a>
   <a href="https://www.bestpractices.dev/projects/18721"><img alt="OpenSSF Best Practices" src="https://img.shields.io/cii/level/18721?style=for-the-badge" height="28"></a>
+  <a href="https://github.com/clouatre-labs/furet.sh/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/clouatre-labs/furet.sh/actions/workflows/ci.yml/badge.svg?style=for-the-badge" height="28"></a>
 </p>
 
 **Local-first deterministic code review, as a CLI.** Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds one optional decision-model call on top of those findings.
 
 Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/workers-ai/models/clef/) via Workers AI — the same judge that backs [decisions-judge-mcp](https://github.com/clouatre-labs/decisions-judge-mcp). The full design lives in [docs/SPEC.md](docs/SPEC.md).
-
-## Demo
-
-![furet demo](docs/demo.gif)
-
-Scene 1: Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline. Scene 2: the same review with Layer 1 on — one advisory decision-model call. Scene 2 ends with the advisory `Decision: … → verdict: APPROVE` line; Layer 1 answers are displayed and recorded but never gate. See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
 
 ## Install
 
@@ -34,6 +29,12 @@ Build from source:
 
 ```sh
 cargo build --release
+```
+
+See both review scenes act on a seeded fixture (keyless Layer 0; `DEMO_LIVE=1` adds the advisory decision layer):
+
+```sh
+bash scripts/demo.sh
 ```
 
 Review the working tree (or `--base main` for a PR-style `main...HEAD` diff; Layer 0 always runs, Layer 1 when keys are set):

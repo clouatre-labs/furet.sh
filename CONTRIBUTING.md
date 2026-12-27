@@ -24,9 +24,9 @@ git commit -S --signoff -m "feat(scope): short description"
 
 Include REUSE SPDX headers (`SPDX-License-Identifier` and `SPDX-FileCopyrightText`) on new source files.
 
-## Demo GIF
+## Demo recording (optional)
 
-The README demo is generated from `docs/demo.tape` with [vhs](https://github.com/charmbracelet/vhs), which drives `scripts/demo.sh`; run `cargo build --release` first, then `vhs docs/demo.tape` from the repository root, and commit the regenerated `docs/demo.gif`. Use vhs [v0.12.1](https://github.com/charmbracelet/vhs/releases/tag/v0.12.1) or newer; v0.12.0 exits without writing output. Rendering is offline by default: `scripts/demo.sh` runs furet with `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID`, so scene 1 never engages Layer 1 even on a machine that has credentials. The tape's second scene carries the flag itself (`DEMO_LIVE=1 bash scripts/demo.sh`), so the same plain `vhs docs/demo.tape` renders it live (requires the Cloudflare credentials in the environment); without them that scene reports `skipped (no key)`. Do not export `DEMO_LIVE=1` into the `vhs` invocation: the exported value reaches scene 1's plain invocation too, and both scenes render live.
+The README demonstrates furet with its Example section; no demo recording is committed to the repository. To record one on demand, `docs/demo.tape` drives `scripts/demo.sh` through [vhs](https://github.com/charmbracelet/vhs): run `cargo build --release` first, then `vhs docs/demo.tape` from the repository root (use vhs [v0.12.1](https://github.com/charmbracelet/vhs/releases/tag/v0.12.1) or newer; v0.12.0 exits without writing output). Rendering is offline by default: `scripts/demo.sh` runs furet with `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID`, so scene 1 never engages Layer 1 even on a machine that has credentials. The tape's second scene carries the flag itself (`DEMO_LIVE=1 bash scripts/demo.sh`), so the same plain `vhs docs/demo.tape` renders it live (requires the Cloudflare credentials in the environment); without them that scene reports `skipped (no key)`. Do not export `DEMO_LIVE=1` into the `vhs` invocation: the exported value reaches scene 1's plain invocation too, and both scenes render live.
 
 ## Branches & Pull Requests
 
