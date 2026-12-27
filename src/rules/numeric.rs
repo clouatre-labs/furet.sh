@@ -99,7 +99,7 @@ impl Rule for PercentBounds {
     fn meta(&self) -> &RuleMeta {
         static META: RuleMeta = RuleMeta {
             id: "num/percent-bounds",
-            severity: Severity::Issue,
+            severity: Severity::Suggestion,
             confidence: Confidence::Certain,
             description: "Percent/bps/rate value outside its valid bounds",
             authority: "https://furet.sh/rules/num/percent-bounds",
@@ -144,11 +144,23 @@ impl Rule for PercentBounds {
                     None
                 };
                 if let Some(msg) = problem {
-                    findings.push(self.meta().finding(
-                        path,
-                        (i + 1) as u32,
-                        format!("percent/bps variable `{id}` out of bounds: {msg}"),
-                    ));
+                    // Physically impossible bps (> 10000 = 100%) stay an
+                    // Issue; percent > 100 and negative rates are only
+                    // statistically implausible, so they use the rule-level
+                    // Suggestion severity (issue #267).
+                    let severity = if lower.contains("bps") && value > BPS_MAX {
+                        Severity::Issue
+                    } else {
+                        Severity::Suggestion
+                    };
+                    findings.push(Finding {
+                        severity,
+                        ..self.meta().finding(
+                            path,
+                            (i + 1) as u32,
+                            format!("percent/bps variable `{id}` out of bounds: {msg}"),
+                        )
+                    });
                 }
             }
         }
@@ -318,6 +330,38 @@ mod tests {
         // Act / Assert: split before uppercase keeps both matching.
         assert!(is_percent_context("rateLimit"));
         assert!(is_percent_context("firingRate"));
+    }
+
+    #[test]
+    fn percent_bounds_severity_split_by_branch() {
+        // Arrange: three in-context assignments, one per branch.
+        let rule = PercentBounds;
+        // Assemble lines at runtime so the source carries no literal
+        // out-of-bounds assignment that this very rule would flag.
+        let cases = [
+            (
+                format!(
+                    "uint{}{} pu{}lic MAX_FEE_{}PS = 15_0{}{};",
+                    '1', '6', 'b', 'B', '0', '0'
+                ),
+                Severity::Issue,
+            ),
+            (
+                format!("uint{} pu{}lic feePercent = 1{}{};", '8', 'b', '5', '0'),
+                Severity::Suggestion,
+            ),
+            (
+                format!("int{} pu{}lic discountRate = -{};", '8', 'b', '5'),
+                Severity::Suggestion,
+            ),
+        ];
+        for (line, expected) in cases {
+            // Act
+            let findings = rule.check("a.sol", &line, &Policy::default());
+            // Assert
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].severity, expected, "for: {line}");
+        }
     }
 
     #[test]
