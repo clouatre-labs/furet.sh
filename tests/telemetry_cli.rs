@@ -5,30 +5,16 @@
 
 mod common;
 
-use common::{bin, git_repo_with_branch_secret};
+use common::{bin, furet, git_repo_with_branch_secret, unique_temp_dir};
 use std::fs;
 use std::path::PathBuf;
-
-/// Unique temp state dir for telemetry tests.
-fn state_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "furet-test-state-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
 
 #[test]
 fn review_appends_one_jsonl_row_to_the_state_log() {
     // Arrange: a branch with a committed secret; a temp XDG state dir;
     // pinned credentials and --no-model so the skip reason is stable.
     let dir = git_repo_with_branch_secret();
-    let state = state_dir("review-row");
+    let state = unique_temp_dir("furet-test-state-review-row");
     // Act
     let out = bin()
         .args(["review", "--base", "main", "--no-model"])
@@ -72,11 +58,7 @@ fn review_appends_one_jsonl_row_to_the_state_log() {
     // The row must carry the binary's own version; correlate against
     // --version instead of pinning a literal that every release bump
     // would invalidate (found by the 0.5.2 bump PR CI).
-    let version_out = bin()
-        .args(["--version"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet --version");
+    let version_out = furet(&dir, &["--version"]);
     let binary_version = String::from_utf8_lossy(&version_out.stdout)
         .trim()
         .rsplit(' ')
@@ -94,8 +76,9 @@ fn review_with_failing_state_log_keeps_output_identical() {
     // the other to a path that cannot be created (parent is a file).
     let repo_ok = git_repo_with_branch_secret();
     let repo_failing = git_repo_with_branch_secret();
-    let good = state_dir("review-ok");
-    let blocker = state_dir("review-blocker");
+    let good = unique_temp_dir("furet-test-state-review-ok");
+    let blocker_dir = unique_temp_dir("furet-test-state-review-blocker");
+    let blocker = blocker_dir.join("file");
     fs::write(&blocker, "x").expect("write blocker file");
     let bad = blocker.join("furet");
     let run = |repo: &PathBuf, state: &PathBuf| {
@@ -124,7 +107,7 @@ fn review_with_failing_state_log_keeps_output_identical() {
     let _ = fs::remove_dir_all(&repo_ok);
     let _ = fs::remove_dir_all(&repo_failing);
     let _ = fs::remove_dir_all(&good);
-    let _ = fs::remove_dir_all(&blocker);
+    let _ = fs::remove_dir_all(&blocker_dir);
 }
 
 #[test]
@@ -133,7 +116,7 @@ fn usage_rejection_row_records_usage_class_and_no_verdict() {
     // `--base` value in the clap-permitted equals form (issue #99 guard,
     // issue #216 row class; mirrors tests/cli/exit_contract.rs:62).
     let dir = git_repo_with_branch_secret();
-    let state = state_dir("usage-row");
+    let state = unique_temp_dir("furet-test-state-usage-row");
     // Act
     let out = bin()
         .args(["review", "--base=-x"])

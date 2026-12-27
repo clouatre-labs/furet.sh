@@ -6,7 +6,9 @@
 
 mod common;
 
-use common::{bin, commit_file, git_repo_with_branch_file, git_repo_with_branch_secret};
+use common::{
+    bin, commit_file, furet, git_repo_with_branch_file, git_repo_with_branch_secret, json,
+};
 use std::fs;
 use std::path::Path;
 
@@ -29,22 +31,20 @@ fn review_record_then_rerun_suppresses_and_reports_meta() {
     // workflow (a suppressible rule); no suppress file yet.
     let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
     // Act: record the finding, honoring the gate (exit stays 1).
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--record"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review --record");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--record"],
+    );
     // Assert: gate still fails on record mode; the file was written.
     assert_eq!(out.status.code(), Some(1));
     let file =
         String::from_utf8_lossy(&fs::read(dir.join("furet-suppress.toml")).unwrap()).to_string();
     assert!(file.contains("[[findings]]"), "file: {file}");
     // Act: re-run with JSON output; the accepted finding is now suppressed.
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(&dir)
-        .output()
-        .expect("re-run furet review");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert: exit 0, stderr footer present, JSON carries meta.suppressed.
     assert_eq!(
         out.status.code(),
@@ -58,8 +58,7 @@ fn review_record_then_rerun_suppresses_and_reports_meta() {
         "stderr: {stderr}"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     assert_eq!(parsed["suppressed"], 1);
     assert_eq!(parsed["summary"]["total"], 0);
     let _ = fs::remove_dir_all(&dir);
@@ -71,11 +70,7 @@ fn review_corrupt_suppress_file_fails_loudly_with_exit_two() {
     let dir = git_repo_with_branch_secret();
     fs::write(dir.join("furet-suppress.toml"), "not [ valid toml").unwrap();
     // Act: review normally.
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(&dir, &["review", "--base", "main", "--no-model"]);
     // Assert: fail closed — environment error, clear message.
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -90,13 +85,12 @@ fn review_line_drift_invalidates_suppression_without_stale_warning() {
     let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
     let out = review(&dir, &["--record"]);
     assert_eq!(out.status.code(), Some(1));
-    commit_file(&dir, PRT_PATH, &format!("# added\n# lines\n{PRT_WORKFLOW}"));
+    commit_file(&dir, PRT_PATH, format!("# added\n# lines\n{PRT_WORKFLOW}"));
     // Act: re-run the same committed-range review.
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(&dir)
-        .output()
-        .expect("re-run furet review");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert (inverted semantics, issue #100): the fingerprint is
     // line-inclusive, so the moved finding is NOT suppressed — the gate
     // fails again (fail closed). Review findings are diff-scoped, so it
@@ -110,8 +104,7 @@ fn review_line_drift_invalidates_suppression_without_stale_warning() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     assert!(parsed.get("suppressed").is_none());
     assert_eq!(parsed["summary"]["total"], 1);
     let _ = fs::remove_dir_all(&dir);
@@ -125,11 +118,7 @@ fn scan_honors_acceptance_and_passes_fail_on_issue() {
     let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
     assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
     // Act: whole-tree scan gated on issue severity.
-    let out = bin()
-        .args(["scan", "--fail-on", "issue", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan");
+    let out = furet(&dir, &["scan", "--fail-on", "issue", "."]);
     // Assert: the accepted finding no longer fails the gate; footer on stderr.
     assert_eq!(
         out.status.code(),
@@ -151,11 +140,10 @@ fn scan_partial_tree_honors_acceptance_without_stale_check() {
     let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
     assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
     // Act: partial-tree scan gated on issue severity.
-    let out = bin()
-        .args(["scan", "--exclude", "fixtures", "--fail-on", "issue", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan --exclude");
+    let out = furet(
+        &dir,
+        &["scan", "--exclude", "fixtures", "--fail-on", "issue", "."],
+    );
     // Assert: gate passes and no stale check runs.
     assert_eq!(
         out.status.code(),
@@ -178,11 +166,7 @@ fn scan_corrupt_suppress_file_fails_loudly_with_exit_two() {
     let dir = git_repo_with_branch_secret();
     fs::write(dir.join("furet-suppress.toml"), "not [ valid toml").unwrap();
     // Act: scan normally.
-    let out = bin()
-        .args(["scan", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan");
+    let out = furet(&dir, &["scan", "."]);
     // Assert: fail closed, matching review's contract.
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -202,11 +186,7 @@ fn scan_reports_stale_entry_alongside_accepted_finding_and_passes_gate() {
     file.push_str(STALE_ENTRY);
     fs::write(dir.join("furet-suppress.toml"), file).unwrap();
     // Act: whole-tree scan gated on issue severity.
-    let out = bin()
-        .args(["scan", "--fail-on", "issue", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan");
+    let out = furet(&dir, &["scan", "--fail-on", "issue", "."]);
     // Assert: stale warning still reported (computed on unfiltered
     // findings); gate passes.
     assert_eq!(
@@ -232,18 +212,10 @@ fn scan_whole_tree_reports_stale_suppression_without_changing_exit_code() {
     // Arrange: baseline exit code without a suppress file, then add one
     // entry matching no finding.
     let dir = git_repo_with_branch_secret();
-    let baseline = bin()
-        .args(["scan", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run baseline furet scan");
+    let baseline = furet(&dir, &["scan", "."]);
     fs::write(dir.join("furet-suppress.toml"), STALE_ENTRY).unwrap();
     // Act: scan the repo root with no --exclude.
-    let out = bin()
-        .args(["scan", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan");
+    let out = furet(&dir, &["scan", "."]);
     // Assert: stale warning on stderr; gate unchanged.
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -260,11 +232,7 @@ fn scan_with_exclude_skips_stale_suppression_check() {
     let dir = git_repo_with_branch_secret();
     fs::write(dir.join("furet-suppress.toml"), STALE_ENTRY).unwrap();
     // Act: scan the repo root with an --exclude (partial tree).
-    let out = bin()
-        .args(["scan", "--exclude", "fixtures", "."])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet scan --exclude");
+    let out = furet(&dir, &["scan", "--exclude", "fixtures", "."]);
     // Assert: no stale warning.
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
@@ -368,20 +336,18 @@ fn review_record_then_grow_keeps_oversize_file_suppressed() {
     // its acceptance.
     let dir = git_repo_with_branch_file(BIG_PATH, &oversize_file(401));
     // Record succeeds (Suggestion severity does not fail the gate).
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--record"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review --record");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--record"],
+    );
     assert!(out.status.success());
     assert!(dir.join("furet-suppress.toml").exists(), "no suppress file");
     // Act: append one line and commit; the fingerprint must stay stable.
-    commit_file(&dir, BIG_PATH, &oversize_file(402));
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(&dir)
-        .output()
-        .expect("re-run furet review");
+    commit_file(&dir, BIG_PATH, oversize_file(402));
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert: the finding stays suppressed and the gate passes.
     assert_eq!(
         out.status.code(),
@@ -390,8 +356,7 @@ fn review_record_then_grow_keeps_oversize_file_suppressed() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     assert_eq!(parsed["suppressed"], 1);
     assert_eq!(parsed["summary"]["total"], 0);
     let _ = fs::remove_dir_all(&dir);
@@ -402,15 +367,13 @@ fn oversize_file_message_is_constant_and_count_lands_in_remediation() {
     // Arrange: repo with a committed oversize file.
     let dir = git_repo_with_branch_file(BIG_PATH, &oversize_file(401));
     // Act: review with JSON output.
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert: the message embeds no runtime count; remediation carries it.
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let finding = &parsed["findings"][0];
     assert_eq!(finding["rule_id"], "hygiene/oversize-file");
     let message = finding["message"].as_str().unwrap();

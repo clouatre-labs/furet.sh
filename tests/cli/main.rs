@@ -13,7 +13,7 @@ mod policy;
 mod rules;
 mod scan;
 
-use common::bin;
+use common::furet;
 use std::path::PathBuf;
 
 pub(crate) fn fixtures_dir() -> PathBuf {
@@ -21,11 +21,10 @@ pub(crate) fn fixtures_dir() -> PathBuf {
 }
 
 pub(crate) fn review_staged_json(dir: &PathBuf) -> (i32, String, String) {
-    let out = bin()
-        .args(["review", "--staged", "--no-model", "--output", "json"])
-        .current_dir(dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(
+        dir,
+        &["review", "--staged", "--no-model", "--output", "json"],
+    );
     (
         out.status.code().unwrap(),
         String::from_utf8_lossy(&out.stdout).to_string(),

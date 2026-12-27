@@ -5,7 +5,7 @@
 //! spellings, rename-only into `.github/workflows/`, NUL-byte content,
 //! and the trigger-only whole-file anchor.
 
-use crate::common::{fresh_git_repo, git};
+use crate::common::{commit_file, fresh_git_repo, git, json, stage_file};
 use crate::review_staged_json;
 use std::fs;
 
@@ -21,18 +21,16 @@ fn review_finds_secrets_under_real_a_and_b_directories() {
         "api_key = \"0123456789abcdef0123456789abc001\"\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("b/k.py"),
+    stage_file(
+        &dir,
+        "b/k.py",
         "api_key = \"0123456789abcdef0123456789abc002\"\n",
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
+    );
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: both files reviewed (no silent file_content miss).
     assert_eq!(code, 1, "stderr: {stderr}");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let files: Vec<&str> = parsed["findings"]
         .as_array()
         .unwrap()
@@ -53,14 +51,12 @@ fn review_matches_space_tab_quote_and_non_ascii_paths() {
     fs::write(dir.join("file with space.py"), secret("31")).unwrap();
     fs::write(dir.join("tab\tname.py"), secret("32")).unwrap();
     fs::write(dir.join("quote\"d.py"), secret("33")).unwrap();
-    fs::write(dir.join("r\u{e9}sum\u{e9}.py"), secret("34")).unwrap();
-    git(&dir, &["add", "-A"]);
+    stage_file(&dir, "r\u{e9}sum\u{e9}.py", secret("34"));
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: every odd path joined its hunks and produced a finding.
     assert_eq!(code, 1, "stderr: {stderr}");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let files: Vec<&str> = parsed["findings"]
         .as_array()
         .unwrap()
@@ -87,21 +83,18 @@ fn review_rename_only_into_workflows_is_reviewed() {
     // Arrange: a violating workflow committed at the root, then renamed
     // (R100, no content hunks) into .github/workflows/ (issue #105).
     let dir = fresh_git_repo();
-    fs::write(
-        dir.join("wf.yml"),
+    commit_file(
+        &dir,
+        "wf.yml",
         "name: deploy\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh pr merge 1\n",
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "wf"]);
+    );
     fs::create_dir_all(dir.join(".github/workflows")).unwrap();
     git(&dir, &["mv", "wf.yml", ".github/workflows/wf.yml"]);
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the rename-only diff still surfaces the violation at dst.
     assert_eq!(code, 1, "stderr: {stderr}");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let findings = parsed["findings"].as_array().unwrap();
     assert!(
         findings
@@ -118,12 +111,11 @@ fn review_nul_byte_file_is_still_reviewed() {
     // Arrange: a file whose added content contains a NUL byte; git marks
     // it binary (no hunks) but it must still be read as text (issue #105).
     let dir = fresh_git_repo();
-    fs::write(
-        dir.join("nul.py"),
+    stage_file(
+        &dir,
+        "nul.py",
         "api_key = \"0123456789abcdef0123456789abc044\"\n\0\n",
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
+    );
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: reviewed in full, not skipped as binary.
@@ -144,22 +136,13 @@ fn review_trigger_only_change_fires_pull_request_target() {
             "name: ci\non:\n  {trigger}:\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n      - run: make test\n"
         )
     };
-    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
-    fs::write(dir.join(".github/workflows/ci.yml"), wf("pull_request")).unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "ci"]);
-    fs::write(
-        dir.join(".github/workflows/ci.yml"),
-        wf("pull_request_target"),
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
+    commit_file(&dir, ".github/workflows/ci.yml", wf("pull_request"));
+    stage_file(&dir, ".github/workflows/ci.yml", wf("pull_request_target"));
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the rule fires despite the flagged checkout line being untouched.
     assert_eq!(code, 1, "stderr: {stderr}\nstdout: {stdout}");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let findings = parsed["findings"].as_array().unwrap();
     assert!(
         findings
@@ -181,19 +164,12 @@ fn review_deletion_only_edit_does_not_resurrect_pre_existing_issue() {
     // percent literal of its own (the rule must fire only in the fixture).
     let out_of_bounds = 15 * 10;
     let dir = fresh_git_repo();
-    fs::write(
-        dir.join("metrics.py"),
+    commit_file(
+        &dir,
+        "metrics.py",
         format!("percent = {out_of_bounds}\n# marker comment\n"),
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "metrics"]);
-    fs::write(
-        dir.join("metrics.py"),
-        format!("percent = {out_of_bounds}\n"),
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
+    );
+    stage_file(&dir, "metrics.py", format!("percent = {out_of_bounds}\n"));
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: the pre-existing issue (line 1, untouched) stays filtered.
