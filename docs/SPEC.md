@@ -124,7 +124,7 @@ Implemented in `src/findings.rs` (M0): `rule_id`, `severity` (Info | Suggestion 
 |---|---|---|
 | **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` without `pull-requests: write`), `wf/removed-permissions` (diff removes a permissions block or granted scope with no compliant post-image), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `[environments]` in `furet.toml`) | Encodes aptu blockers |
 | **Fail-open parsing** | `parse/fail-open-cast` (TS `as` / Rust `as` casts permissive-first), `parse/unknown-to-permissive` (match arms mapping unknown input to the live/enabled branch) | Regex-based at PoC; tree-sitter later |
-| **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` | Narrow, high-precision rules only |
+| **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` (rule severity is Suggestion; only the physically impossible bps > 10000 branch overrides per-finding to Issue — percent > 100 and negative rates stay suggestions) | Narrow, high-precision rules only |
 | **Secrets** | `sec/hardcoded-secret`: port of aptu `security/patterns.json` plus AWS, Slack, JWT, PEM private-key, and credentialed database-URL patterns | Ported and tested in aptu |
 | **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` (data formats — JSON, lockfiles, patches, SVGs, minified bundles — are out of scope; issue #106) | M0, done |
 
