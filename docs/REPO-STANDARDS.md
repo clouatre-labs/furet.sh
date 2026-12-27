@@ -6,7 +6,7 @@ The org-wide baseline lives in [`clouatre-labs/.github`](https://github.com/clou
 
 | Artifact | Purpose | Source |
 |---|---|---|
-| `.github/workflows/ci.yml` | Required check `CI Result`; calls golden `lint-commits` and `security-lint` (Betterleaks secret scan, zizmor, REUSE, markdownlint, cargo-deny, runner-policy), plus the Rust, coverage, self-scan, and doc-versions jobs | golden callers |
+| `.github/workflows/ci.yml` | Required check `CI Result`; calls golden `lint-commits` and `security-lint` (Betterleaks secret scan, zizmor, REUSE, markdownlint, cargo-deny, runner-policy), plus the Rust, coverage, and self-scan jobs | golden callers |
 | `.github/workflows/release.yml` | Release automation | repo |
 | `.github/workflows/fuzz.yml` | Weekly cargo-fuzz run of `fuzz/fuzz_targets/parse_diff.rs` | repo |
 | `.github/workflows/eval-drift.yml` | Weekly Clef-2 live replay of `fixtures/eval/` (`examples/eval-drift.rs`) | repo |
