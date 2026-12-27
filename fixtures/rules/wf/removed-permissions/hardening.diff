@@ -1,0 +1,10 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -5,7 +5,6 @@
+     permissions:
+       pull-requests: write
+-      contents: write
++      contents: read
+     steps:
+       - run: gh pr merge 1

@@ -44,3 +44,11 @@ pub(super) static WRITE_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*(write|all)|^\s*permissions:\s*write-all")
         .expect("valid regex")
 });
+
+/// Any-value scope line in the post-image (#264): a scope key carrying any
+/// value (e.g. a `write` -> `read` hardening) counts as retained scope
+/// evidence and silences scope-only removal findings.
+pub(super) static ADDED_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*\S|^\s*permissions:\s*\S")
+        .expect("valid regex")
+});

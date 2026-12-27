@@ -13,6 +13,18 @@ use crate::rules::{Rule, RuleMeta};
 /// scope (`permissions:` key, `pull-requests/contents: write`, write-all)
 /// when the post-image no longer carries that evidence (churn guard).
 ///
+/// The rule is a classifier (#264). Block-key removal dominates: a removed
+/// `permissions:` key with no added `permissions:` line fires even when
+/// unrelated scope lines are added elsewhere. Scope-only removal (a granted
+/// `write|all` line removed while the block survives) is silenced when any
+/// added scope line carries any value — a `write` -> `read` hardening is
+/// a fix, not a regression.
+///
+/// Documented limitations: a scope legitimately moved between jobs in one
+/// diff is silenced by the file-wide added-line check, and removing a
+/// single scope line with no added scope line anywhere (block kept in
+/// context) still fires — the known residual is left out of scope.
+///
 /// Deliberately co-fires with `wf/missing-permission`: a diff that strips
 /// permissions while retaining privileged `gh` usage violates both rules,
 /// and each reports its own facet (removal evidence vs. retained usage).
@@ -31,14 +43,23 @@ fn hunk_removed_start(header: &str) -> Option<u32> {
 }
 
 /// Whether a removed line is removal evidence. The issue #110 comment
-/// guard is re-applied explicitly: a full-line `#` comment is never
-/// evidence, and the regexes' leading-whitespace anchors reject the
-/// commented shapes regardless of which alternative would match.
+/// guard runs first: a full-line `#` comment is never evidence, and the
+/// regexes' leading-whitespace anchors reject the commented shapes
+/// regardless of which alternative would match.
 fn is_removal_evidence(line: &str) -> bool {
     if line.trim_start().starts_with('#') {
         return false;
     }
     super::PERMISSIONS_BLOCK.is_match(line) || super::GRANTED_SCOPE.is_match(line)
+}
+
+/// Whether an added line is a block key or any-value scope, with the same
+/// full-line `#` comment guard first (added-comment shapes are noise).
+fn is_added_evidence(line: &str, re: &regex::Regex) -> bool {
+    if line.trim_start().starts_with('#') {
+        return false;
+    }
+    re.is_match(line)
 }
 
 impl Rule for RemovedPermissions {
@@ -70,16 +91,15 @@ impl Rule for RemovedPermissions {
             if !self.applies(&f.path) {
                 continue;
             }
-            // Churn guard: when the post-image (the diff's added lines)
-            // still carries permissions evidence, nothing was lost.
-            let retained = f
-                .hunks
-                .iter()
-                .flat_map(|h| h.added_lines.iter())
-                .any(|l| is_removal_evidence(l));
-            if retained {
-                continue;
-            }
+            // Churn guard: classify the post-image (the diff's added
+            // lines) file-wide, across all hunks, before anchoring on
+            // removed lines. Block-key removal dominates; only scope-only
+            // removal may be silenced by an added any-value scope line.
+            let added = || f.hunks.iter().flat_map(|h| h.added_lines.iter());
+            let added_block = added().any(|l| is_added_evidence(l, &super::PERMISSIONS_BLOCK));
+            let added_scope = added().any(|l| is_added_evidence(l, &super::ADDED_SCOPE));
+            let mut block_removed = false;
+            let mut scope_removed = false;
             let mut anchor: Option<u32> = None;
             for h in &f.hunks {
                 let Some(start) = hunk_removed_start(&h.header) else {
@@ -87,10 +107,23 @@ impl Rule for RemovedPermissions {
                 };
                 for (i, line) in h.removed_lines.iter().enumerate() {
                     if is_removal_evidence(line) {
+                        if super::PERMISSIONS_BLOCK.is_match(line) {
+                            block_removed = true;
+                        } else {
+                            scope_removed = true;
+                        }
                         anchor.get_or_insert(start + i as u32);
                         break;
                     }
                 }
+            }
+            let silenced = if block_removed {
+                added_block
+            } else {
+                !scope_removed || added_scope
+            };
+            if silenced {
+                continue;
             }
             if let Some(line) = anchor {
                 findings.push(self.meta().finding(
