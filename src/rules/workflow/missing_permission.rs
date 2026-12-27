@@ -16,12 +16,11 @@ static GH_WRITE_USAGE: LazyLock<Regex> = LazyLock::new(|| {
     // Two shapes: `gh` on the same line as `run:` (single-line step), or a
     // bare indented `gh` line (multiline `run: |` block, issue #114). A
     // full-line comment can never match: `#` or `- #` breaks the leading
-    // whitespace/`-` prefix (issue #110 guard semantics). The `cmd_run` and
-    // `cmd_bare` groups distinguish `gh pr` from `gh api` for scope-aware
-    // classification (issue #263); the `regex` crate forbids reusing one
-    // name across alternation branches, so each shape carries its own.
-    Regex::new(r"(?im)^[ \t]*(?:-[ \t]*)?run:.*\bgh (?<cmd_run>pr|api)\b|^[ \t]+(?:-[ \t]*)?gh (?<cmd_bare>pr|api)\b")
-        .expect("valid regex")
+    // whitespace/`-` prefix (issue #110 guard semantics).
+    Regex::new(
+        r"(?im)^[ \t]*(?:-[ \t]*)?run:.*\bgh (?:pr|api)\b|^[ \t]+(?:-[ \t]*)?gh (?:pr|api)\b",
+    )
+    .expect("valid regex")
 });
 
 /// `gh pr` subcommands that only read pull request data (issue #263). The
@@ -30,15 +29,19 @@ static GH_WRITE_USAGE: LazyLock<Regex> = LazyLock::new(|| {
 /// not, is write usage: unknown subcommands fail closed.
 const PR_READ_SUBCOMMANDS: [&str; 5] = ["view", "list", "status", "diff", "checks"];
 
-/// The `gh pr <sub>` token on `line`, lowercased, if any.
-fn gh_pr_subcommand(line: &str) -> Option<String> {
-    let idx = line.to_ascii_lowercase().find("gh pr ")? + "gh pr ".len();
-    let rest = &line[idx..];
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .unwrap_or(rest.len());
-    Some(rest[..end].to_ascii_lowercase())
-}
+/// A `gh api` or `gh pr [-R <repo>] <sub>` mention. One that is only printed
+/// (`echo "run gh pr create"`) counts as usage too: an accepted limit.
+static GH_MENTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\bgh (?:api\b|pr\b(?:[ \t]+(?:-R[ \t]+|--repo[ \t=]+)\S+)?[ \t]*(?<sub>[a-z0-9-]*))",
+    )
+    .expect("valid regex")
+});
+
+/// A trailing comment. A quote after the `#` may mean the `#` is quoted
+/// text (`--title "fix #1"`), so such a line is checked whole.
+static TRAILING_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\s#[^'"]*$"#).expect("valid regex"));
 
 impl Rule for MissingPermission {
     fn meta(&self) -> &RuleMeta {
@@ -80,23 +83,21 @@ impl Rule for MissingPermission {
         // granted scope.
         let granted = super::GRANTED_SCOPE.is_match(content);
         let write_scope = super::WRITE_SCOPE.is_match(content);
-        for caps in GH_WRITE_USAGE.captures_iter(content) {
+        for usage in GH_WRITE_USAGE.find_iter(content) {
             // Both shapes are anchored at a line start.
-            let start = caps.get(0).expect("match 0").start();
-            let line_text = content[start..].lines().next().unwrap_or_default();
-            let cmd = caps
-                .name("cmd_run")
-                .or_else(|| caps.name("cmd_bare"))
-                .expect("command group")
-                .as_str();
-            let satisfied = match cmd {
-                "api" => granted,
-                _ => {
-                    write_scope
-                        || gh_pr_subcommand(line_text)
-                            .is_some_and(|sub| PR_READ_SUBCOMMANDS.contains(&sub.as_str()))
-                }
-            };
+            let start = usage.start();
+            let line = content[start..].lines().next().unwrap_or_default();
+            let code = TRAILING_COMMENT.replace(line, "");
+            // Every command on the line must be covered (issue #286).
+            let satisfied = GH_MENTION
+                .captures_iter(&code)
+                .all(|caps| match caps.name("sub") {
+                    None => granted,
+                    Some(sub) => {
+                        let sub = sub.as_str().to_ascii_lowercase();
+                        write_scope || PR_READ_SUBCOMMANDS.contains(&sub.as_str())
+                    }
+                });
             if !satisfied {
                 return vec![self.finding(path, line_at(content, start))];
             }
@@ -111,5 +112,25 @@ impl MissingPermission {
             line,
             "workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy".to_string(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_inside_quotes_does_not_hide_a_command() {
+        // Arrange: a quoted ` #` precedes the command that needs a scope.
+        for run in [
+            r#"echo "PR #1" && gh pr merge 1"#,
+            r#"gh pr view "fix #1" && gh api repos/x/y/releases"#,
+        ] {
+            let content = format!("permissions:\n  contents: read\nsteps:\n  - run: {run}\n");
+            // Act
+            let findings = MissingPermission.check("w.yml", &content, &Policy::default());
+            // Assert
+            assert_eq!(findings.len(), 1, "for: {run}");
+        }
     }
 }
