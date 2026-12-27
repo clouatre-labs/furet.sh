@@ -23,9 +23,9 @@ pub struct ScanOptions {
     pub fail_on: Option<Severity>,
     pub excludes: Vec<String>,
     pub output: OutputFormat,
-    /// Repo root whose `furet-suppress.toml` is checked for stale entries;
-    /// set only for a whole-tree scan (repo root, no `--exclude`).
-    pub suppress_root: Option<PathBuf>,
+    /// Whole-tree scan (repo root, no `--exclude`): the only one that can
+    /// judge `furet-suppress.toml` entries stale.
+    pub whole_tree: bool,
     /// Repo root whose `furet-suppress.toml` acceptances are honored
     /// (accepted findings are filtered and never fail the gate); set for
     /// any in-repo scan, including partial-tree (`--exclude`) scans.
@@ -44,31 +44,8 @@ pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
         Some(root) => suppress::load(root)?,
         None => None,
     };
-    let (findings, suppressed) = match &suppressions {
-        Some(list) => {
-            let ignored = suppress::ignored_count(&findings, list);
-            if ignored > 0 {
-                eprintln!(
-                    "ignored {ignored} suppression(s) in furet-suppress.toml for {}: secrets cannot be suppressed; remove the secret and rotate it",
-                    suppress::SECRET_RULE
-                );
-            }
-            if opts.suppress_root.is_some() {
-                let stale = suppress::stale_entries(&findings, list);
-                if !stale.is_empty() {
-                    eprintln!(
-                        "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
-                        stale.len()
-                    );
-                }
-            }
-            suppress::apply(findings, list)
-        }
-        None => (findings, 0),
-    };
-    if suppressed > 0 {
-        eprintln!("{suppressed} finding(s) suppressed (furet-suppress.toml)");
-    }
+    let (findings, _) =
+        suppress::apply_with_notices(findings, suppressions.as_deref(), opts.whole_tree);
     let fail_on = opts.fail_on.unwrap_or(policy.fail_on);
     let report = Report::new(findings);
     emit(&report, opts.output)?;
@@ -93,37 +70,35 @@ fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Resul
     if !root.is_dir() {
         anyhow::bail!("scan path is not a directory: {}", root.display());
     }
-    let mut findings = Vec::new();
-    let rules = registry();
-    if let Some(files) = ls_files(root) {
-        for rel in files {
-            let name = rel
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let rel_str = rel.to_string_lossy().to_string();
-            if excluded(&rel_str, &name, excludes) {
-                continue;
-            }
-            let path = root.join(&rel);
-            // Never follow symlinks, matching walk() (issue #170): a
-            // tracked link could point outside the checkout or at /dev/zero.
-            if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                continue;
-            }
-            let Ok(content) = fs::read_to_string(&path) else {
-                // Skip binaries and unreadable files; scanning is best-effort.
-                continue;
-            };
-            for rule in rules.iter() {
-                if rule.applies(&rel_str) {
-                    findings.extend(rule.check(&rel_str, &content, policy));
-                }
-            }
+    let files = match ls_files(root) {
+        Some(files) => files,
+        None => {
+            let mut files = Vec::new();
+            walk(root, root, &mut files)?;
+            files
         }
-    } else {
-        walk(root, root, excludes, &rules, policy, &mut findings)?;
+    };
+    let rules = registry();
+    let mut findings = Vec::new();
+    for rel in files {
+        let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let rel_str = rel.to_string_lossy();
+        if excluded(&rel_str, name, excludes) {
+            continue;
+        }
+        let path = root.join(&rel);
+        // Never follow symlinks (issue #170): a tracked link could point
+        // outside the checkout or at /dev/zero.
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            // Skip binaries and unreadable files; scanning is best-effort.
+            continue;
+        };
+        for rule in rules.iter().filter(|r| r.applies(&rel_str)) {
+            findings.extend(rule.check(&rel_str, &content, policy));
+        }
     }
     findings.sort_by(|a, b| (&a.file, a.line, &a.rule_id).cmp(&(&b.file, b.line, &b.rule_id)));
     Ok(findings)
@@ -159,60 +134,25 @@ fn ls_files(root: &Path) -> Option<Vec<PathBuf>> {
     Some(files)
 }
 
-fn walk(
-    root: &Path,
-    dir: &Path,
-    excludes: &[String],
-    rules: &[Box<dyn crate::rules::Rule>],
-    policy: &Policy,
-    findings: &mut Vec<Finding>,
-) -> anyhow::Result<()> {
-    let mut entries: Vec<(PathBuf, bool)> = fs::read_dir(dir)
+/// Files under `dir`, relative to `root`, for scans outside a repository.
+fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(dir)
         .with_context(|| format!("failed to read directory {}", dir.display()))?
         .filter_map(Result::ok)
-        .filter_map(|e| {
-            // file_type() never follows symlinks (issue #105): symlinked
-            // directories and files pointing outside the tree are skipped
-            // instead of followed, so the walk cannot loop or leak files
-            // from outside the scan root.
-            let ft = e.file_type().ok()?;
-            if ft.is_symlink() {
-                return None;
-            }
-            Some((e.path(), ft.is_dir()))
-        })
         .collect();
-    entries.sort();
-    for (entry, is_dir) in entries {
-        let name = entry
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        if is_dir {
-            if SKIPPED_DIRS.contains(&name.as_str()) {
-                continue;
+    entries.sort_by_key(fs::DirEntry::path);
+    for entry in entries {
+        // file_type() never follows symlinks (issue #105): symlinked
+        // directories are not descended into, so the walk cannot loop or
+        // leave the scan root; symlinked files are skipped by the caller.
+        let Ok(ft) = entry.file_type() else { continue };
+        let path = entry.path();
+        if ft.is_dir() {
+            if !SKIPPED_DIRS.iter().any(|d| entry.file_name() == *d) {
+                walk(root, &path, files)?;
             }
-            walk(root, &entry, excludes, rules, policy, findings)?;
         } else {
-            let rel = entry
-                .strip_prefix(root)
-                .unwrap_or(&entry)
-                .to_string_lossy()
-                .to_string();
-            if excluded(&rel, &name, excludes) {
-                continue;
-            }
-            let content = match fs::read_to_string(&entry) {
-                Ok(c) => c,
-                // Skip binaries and unreadable files; scanning is best-effort.
-                Err(_) => continue,
-            };
-            for rule in rules {
-                if rule.applies(&rel) {
-                    findings.extend(rule.check(&rel, &content, policy));
-                }
-            }
+            files.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
         }
     }
     Ok(())

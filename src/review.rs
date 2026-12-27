@@ -160,26 +160,12 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
                 suppress::SECRET_RULE
             );
         }
-        suppress::merge_and_save(&repo_root.join("furet-suppress.toml"), &findings)?;
+        suppress::merge_and_save(&repo_root, &findings)?;
     }
     // Stale entries are reported by a whole-tree `furet scan` (issue #156):
     // review findings are diff-scoped, so staleness cannot be judged here.
-    let (findings, suppressed) = match &suppressions {
-        Some(list) => {
-            let ignored = suppress::ignored_count(&findings, list);
-            if ignored > 0 {
-                eprintln!(
-                    "ignored {ignored} suppression(s) in furet-suppress.toml for {}: secrets cannot be suppressed; remove the secret and rotate it",
-                    suppress::SECRET_RULE
-                );
-            }
-            suppress::apply(findings, list)
-        }
-        None => (findings, 0),
-    };
-    if suppressed > 0 {
-        eprintln!("{suppressed} finding(s) suppressed (furet-suppress.toml)");
-    }
+    let (findings, suppressed) =
+        suppress::apply_with_notices(findings, suppressions.as_deref(), false);
 
     let risk_area = decision::classify_risk_area(&files);
     // Layer 1: one Clef 2 call; missing keys or a failed call degrade to
