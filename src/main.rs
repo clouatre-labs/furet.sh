@@ -119,7 +119,7 @@ fn scan(
     let scan_root = path.unwrap_or_else(|| PathBuf::from("."));
     // Issue #156: stale suppressions are checked only on a whole-tree scan
     // (the repo root, no --exclude); canonicalize to absorb /var symlinks.
-    let suppress_root = repo_root.filter(|r| {
+    let suppress_root = repo_root.clone().filter(|r| {
         excludes.is_empty()
             && matches!(
                 (r.canonicalize(), scan_root.canonicalize()),
@@ -132,6 +132,7 @@ fn scan(
         excludes,
         output,
         suppress_root,
+        repo_root,
     };
     furet_cli::scan::run(&opts, &policy).map(|c| c as u8)
 }
