@@ -13,19 +13,80 @@ const MAX_BYTES_PER_FILE: usize = 4 * 1024;
 /// Byte cap on redacted added-line content across the whole payload.
 const MAX_BYTES_TOTAL: usize = 32 * 1024;
 
-/// Redact one added line. PEM private-key body lines carry no per-line
-/// marker, so `in_key` tracks BEGIN/END state across a file's added lines:
-/// every line from a `-----BEGIN ... PRIVATE KEY-----` marker through its
-/// END marker becomes `[redacted]`; an unterminated block redacts to the
-/// end of the file. A line holding both markers (a JSON-embedded key)
-/// redacts alone.
-fn redact_added_line(line: &str, in_key: &mut bool) -> String {
-    let has_marker = |kind: &str| line.contains(kind) && line.contains("PRIVATE KEY-----");
-    if *in_key || has_marker("-----BEGIN ") {
-        *in_key = !has_marker("-----END ");
-        return "[redacted]".to_string();
+const REDACTED: &str = "[redacted]";
+
+/// Where a walk over a file's added lines stands. A public block (a
+/// certificate) keeps its rows out of the shape check in `is_key_line`.
+#[derive(PartialEq)]
+enum Pem {
+    Outside,
+    PrivateKey,
+    Public,
+}
+
+fn has_key_marker(line: &str, kind: &str) -> bool {
+    line.contains(kind) && line.contains("PRIVATE KEY-----")
+}
+
+fn is_base64(line: &str) -> bool {
+    let digits = line.trim().trim_end_matches('=');
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+/// A full PEM body row: base64 at the widths encoders wrap to (64 OpenSSL,
+/// 70 OpenSSH, 76 MIME). Mixed case rules out hex digests and `////` rules.
+fn is_body_row(line: &str) -> bool {
+    is_base64(line)
+        && (64..=76).contains(&line.trim().len())
+        && line.bytes().any(|b| b.is_ascii_uppercase())
+        && line.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+/// Whether `lines[i]` belongs to a private key. Every line from a
+/// `-----BEGIN ... PRIVATE KEY-----` marker through its END marker does; an
+/// unterminated block runs to the end of the file, and a line holding both
+/// markers (a JSON-embedded key) stands alone. The BEGIN line of a key
+/// rotated in place is not an added line, so outside a block the shape
+/// decides: a full body row, or the short last line after a row or before an
+/// END marker.
+fn is_key_line(lines: &[String], i: usize, pem: &mut Pem) -> bool {
+    let line = &lines[i];
+    if *pem == Pem::PrivateKey || has_key_marker(line, "-----BEGIN ") {
+        *pem = if has_key_marker(line, "-----END ") {
+            Pem::Outside
+        } else {
+            Pem::PrivateKey
+        };
+        return true;
     }
-    crate::rules::secrets::redact_patterns(line)
+    if line.contains("-----END ") {
+        *pem = Pem::Outside;
+    } else if line.contains("-----BEGIN ") && !line.contains("PRIVATE KEY") {
+        *pem = Pem::Public;
+    }
+    let ends_body = || {
+        i.checked_sub(1).is_some_and(|p| is_body_row(&lines[p]))
+            || lines
+                .get(i + 1)
+                .is_some_and(|next| has_key_marker(next, "-----END "))
+    };
+    *pem == Pem::Outside && (is_body_row(line) || is_base64(line) && ends_body())
+}
+
+/// Redact a hunk header (issue #105): the text after the second `@@` is an
+/// line of the old file, which can hold a secret or be a key body row. In a
+/// file with key lines, a lone base64 token can be a key's short last line.
+fn redact_header(header: &str, file_has_key: bool) -> String {
+    if let Some(context) = header.splitn(3, "@@").nth(2)
+        && (is_body_row(context) || file_has_key && is_base64(context))
+    {
+        let range = &header[..header.len() - context.len()];
+        return format!("{range} {REDACTED}");
+    }
+    crate::rules::secrets::redact_patterns(header)
 }
 
 /// Build the minimal request state: diff shape (paths, hunk headers, line
@@ -41,37 +102,40 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding], risk_area: RiskA
         .map(|f| {
             let added: usize = f.hunks.iter().map(|h| h.added).sum();
             let removed: usize = f.hunks.iter().map(|h| h.removed).sum();
-            // Hunk headers pass through the same redaction as added lines
-            // (issue #105): the @@ funcname context is file text and must
-            // never carry a secret into the payload.
-            let headers: Vec<String> = f
-                .hunks
-                .iter()
-                .map(|h| crate::rules::secrets::redact_patterns(&h.header))
-                .collect();
-            let mut summary = json!({
-                "path": f.path,
-                "added": added,
-                "removed": removed,
-                "hunks": headers,
-            });
             // Retained added lines: redacted, then byte-capped (4 KiB per
             // file, 32 KiB total). Redaction runs before any capping or
             // serialization; it is best-effort (Layer 0 patterns plus PEM
-            // key blocks), not a privacy boundary: use --no-model for
+            // key lines), not a privacy boundary: use --no-model for
             // sensitive repos.
             let mut lines: Vec<String> = Vec::new();
             let mut file_bytes = 0usize;
             let mut truncated = false;
-            let mut in_key = false;
+            let mut pem = Pem::Outside;
+            let mut file_has_key = false;
             for hunk in &f.hunks {
-                for line in &hunk.added_lines {
-                    let line = redact_added_line(line, &mut in_key);
+                if pem == Pem::Public {
+                    pem = Pem::Outside;
+                }
+                let mut capped = false;
+                for (i, line) in hunk.added_lines.iter().enumerate() {
+                    // A capped hunk is still walked: a key that begins in
+                    // its unsent part can continue in the next hunk.
+                    let is_key = is_key_line(&hunk.added_lines, i, &mut pem);
+                    file_has_key |= is_key;
+                    if capped {
+                        continue;
+                    }
+                    let line = if is_key {
+                        REDACTED.to_string()
+                    } else {
+                        crate::rules::secrets::redact_patterns(line)
+                    };
                     let len = line.len();
                     if file_bytes + len > MAX_BYTES_PER_FILE || total_bytes + len > MAX_BYTES_TOTAL
                     {
                         truncated = true;
-                        break;
+                        capped = true;
+                        continue;
                     }
                     file_bytes += len;
                     total_bytes += len;
@@ -79,6 +143,17 @@ pub fn build_state(files: &[ChangedFile], findings: &[Finding], risk_area: RiskA
                 }
             }
             diff_truncated |= truncated;
+            let headers: Vec<String> = f
+                .hunks
+                .iter()
+                .map(|h| redact_header(&h.header, file_has_key))
+                .collect();
+            let mut summary = json!({
+                "path": f.path,
+                "added": added,
+                "removed": removed,
+                "hunks": headers,
+            });
             if !lines.is_empty() {
                 summary["added_lines"] = json!(lines);
                 summary["truncated"] = json!(truncated);
@@ -356,5 +431,102 @@ mod tests {
         // Assert
         assert!(body.iter().all(|b| !sent.contains(b.as_str())));
         assert_eq!(state["diff"]["files"][1]["added_lines"][0], "let c = 3;");
+    }
+
+    /// Serialize the state of one file whose hunks add the given lines.
+    fn sent(hunks: Vec<Vec<String>>) -> Value {
+        let file = ChangedFile {
+            path: "keys/id".into(),
+            hunks: hunks.into_iter().map(hunk).collect(),
+        };
+        build_state(&[file], &[], RiskArea::None)["diff"]["files"][0].take()
+    }
+
+    #[test]
+    fn build_state_redacts_key_rows_without_a_begin_line() {
+        // Arrange: rotated bodies whose BEGIN line is not an added line.
+        let (_, end, _) = pem_parts();
+        let row = |width: usize| "MIICfake".repeat(10)[..width].to_string();
+        let tail = "Zm9v+A==".to_string();
+        let cases = [
+            ("one row", vec![row(64)]),
+            ("rows and short tail", vec![row(64), row(64), tail.clone()]),
+            ("OpenSSH width, indented", vec![format!("    {}", row(70))]),
+            ("MIME width", vec![row(76), tail.clone()]),
+            ("tail before an orphan END", vec![tail, end.clone()]),
+        ];
+        for (name, lines) in cases {
+            // Act
+            let kept = sent(vec![lines.clone()])["added_lines"].take();
+            // Assert: every line but the END marker is redacted.
+            for (line, kept) in lines.iter().zip(kept.as_array().unwrap()) {
+                let want = if *line == end { line } else { "[redacted]" };
+                assert_eq!(kept, want, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn build_state_follows_key_markers_past_the_byte_cap() {
+        // Arrange: the cap stops the first hunk before BEGIN; the next hunk
+        // holds the body, too narrow to be recognized by its shape alone.
+        let (begin, end, _) = pem_parts();
+        let body = "MIICfake".repeat(6);
+        // Act
+        let file = sent(vec![
+            vec!["x".repeat(5000), begin],
+            vec![body, end, "let d = 4;".to_string()],
+        ]);
+        // Assert
+        let want = json!(["[redacted]", "[redacted]", "let d = 4;"]);
+        assert_eq!(file["added_lines"], want);
+        assert_eq!(file["truncated"], true);
+    }
+
+    #[test]
+    fn build_state_sends_ordinary_base64_like_lines_verbatim() {
+        // Arrange: hashes, identifiers, a comment rule, and a public PEM block.
+        let row = "MIICfake".repeat(8);
+        let lines = vec![
+            "dGhpc0lzU2hvcnQ=".to_string(),
+            "0123456789abcdef".repeat(4),
+            "/".repeat(70),
+            format!("{}_id", &row[..61]),
+            "-----BEGIN CERTIFICATE-----".to_string(),
+            row,
+            "Zm9v".to_string(),
+            "-----END CERTIFICATE-----".to_string(),
+        ];
+        // Act
+        let file = sent(vec![lines.clone()]);
+        // Assert
+        assert_eq!(file["added_lines"], json!(lines));
+    }
+
+    #[test]
+    fn build_state_redacts_key_text_in_the_hunk_header_context() {
+        // Arrange: git quotes the last unchanged or removed line that starts
+        // with a letter, which can be a body row or the short last line.
+        let row = "MIICfake".repeat(8);
+        let plain = "let e = 5;";
+        let cases = [
+            ("body row", row.as_str(), plain, "[redacted]"),
+            ("last line, key in file", "Zm9v+A==", &row, "[redacted]"),
+            ("code, key in file", "fn main() {", &row, "fn main() {"),
+            ("word, no key in file", "Overview", plain, "Overview"),
+        ];
+        for (name, context, added, want) in cases {
+            let mut later = hunk(vec!["let f = 6;".to_string()]);
+            later.header = format!("@@ -9 +9 @@ {context}");
+            let file = ChangedFile {
+                path: "keys/id".into(),
+                hunks: vec![hunk(vec![added.to_string()]), later],
+            };
+            // Act
+            let state = build_state(&[file], &[], RiskArea::None);
+            // Assert
+            let header = &state["diff"]["files"][0]["hunks"][1];
+            assert_eq!(*header, format!("@@ -9 +9 @@ {want}"), "{name}");
+        }
     }
 }
