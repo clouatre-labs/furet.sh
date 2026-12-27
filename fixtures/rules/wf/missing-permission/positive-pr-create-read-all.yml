@@ -1,0 +1,9 @@
+name: create-with-read-all
+on: pull_request
+permissions:
+  read-all
+jobs:
+  open:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr create --title t --body b

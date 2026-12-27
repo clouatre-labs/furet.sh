@@ -1,0 +1,9 @@
+name: unknown-subcommand
+on: pull_request
+permissions:
+  pull-requests: read
+jobs:
+  x:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr frobnicate "$PR"

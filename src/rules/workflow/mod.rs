@@ -36,3 +36,11 @@ pub(super) static PERMISSIONS_BLOCK: LazyLock<Regex> =
 pub(super) static GRANTED_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*(write|all)|^\s*permissions:\s*(write-all|read-all)").expect("valid regex")
 });
+
+/// Scopes that satisfy write usage of `gh pr` (issue #263): inline
+/// `write|all` scopes and the `write-all` shorthand only. `read-all` and
+/// read-level scopes grant no write access and are deliberately excluded.
+pub(super) static WRITE_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*(write|all)|^\s*permissions:\s*write-all")
+        .expect("valid regex")
+});

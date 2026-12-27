@@ -1,0 +1,9 @@
+name: view-with-read-scope
+on: pull_request
+permissions:
+  pull-requests: read
+jobs:
+  triage:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr view "$PR"
