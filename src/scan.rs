@@ -92,9 +92,16 @@ fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Resul
         if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
-            // Skip binaries and unreadable files; scanning is best-effort.
+        let Ok(bytes) = fs::read(&path) else {
+            // Skip unreadable files; scanning is best-effort.
             continue;
+        };
+        // Decode invalid UTF-8 lossily so one stray byte hides nothing, unless
+        // a NUL marks the file as binary (#291).
+        let content = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) if e.as_bytes().contains(&0) => continue,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
         };
         for rule in rules.iter().filter(|r| r.applies(&rel_str)) {
             findings.extend(rule.check(&rel_str, &content, policy));
@@ -126,11 +133,14 @@ fn ls_files(root: &Path) -> Option<Vec<PathBuf>> {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let files = stdout
+    let mut files: Vec<_> = stdout
         .split('\0')
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .collect();
+    // An unmerged path is listed once per index stage; the index is sorted,
+    // so the repeats are adjacent (#290).
+    files.dedup();
     Some(files)
 }
 
