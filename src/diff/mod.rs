@@ -87,6 +87,9 @@ pub fn changed_files(
         "--unified=0",
         "--no-color",
         "--no-ext-diff",
+        // Diff raw content: a textconv driver that changes line counts would
+        // shift the hunk ranges and hide findings (#287).
+        "--no-textconv",
         // Explicit prefixes keep the `+++ b/` parse stable regardless of
         // user config such as diff.noprefix=true.
         "--src-prefix=a/",
@@ -97,6 +100,8 @@ pub fn changed_files(
         DiffTarget::Staged => cmd.arg("--cached"),
         DiffTarget::Range { base, reference } => cmd.arg(format!("{base}...{reference}")),
     };
+    // End the revisions so none can be read as a file name (#288).
+    cmd.arg("--");
     let out = cmd
         .output()
         .context("failed to run git diff; is git installed?")?;
