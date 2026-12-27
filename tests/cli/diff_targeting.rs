@@ -4,7 +4,7 @@
 //! Diff-targeting tests (base/reference/--staged) split from tests/cli.rs (issue #209).
 
 use crate::common::{
-    SECRET_LINE, bin, commit_file, fresh_git_repo, git, git_repo_with_branch_secret,
+    SECRET_LINE, commit_file, fresh_git_repo, furet, git, git_repo_with_branch_secret, json,
 };
 use crate::review_staged_json;
 use std::fs;
@@ -14,11 +14,7 @@ fn review_base_alone_diffs_base_dot_dot_dot_head() {
     // Arrange: repo on `feat` with a committed secret; working tree clean.
     let dir = git_repo_with_branch_secret();
     // Act: README-style invocation, no positional reference.
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(&dir, &["review", "--base", "main", "--no-model"]);
     // Assert: the committed branch change is reviewed and fails the gate.
     assert_eq!(
         out.status.code(),
@@ -36,11 +32,7 @@ fn review_base_equal_head_yields_clean_exit_zero() {
     // Arrange: repo on `feat`; explicit empty range via base == reference.
     let dir = git_repo_with_branch_secret();
     // Act: review feat against itself.
-    let out = bin()
-        .args(["review", "--base", "feat", "feat", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(&dir, &["review", "--base", "feat", "feat", "--no-model"]);
     // Assert: empty range is clean, not an error.
     assert_eq!(
         out.status.code(),
@@ -58,11 +50,7 @@ fn review_base_with_reference_diffs_base_dot_dot_dot_reference() {
     // Arrange: repo on `feat` with a committed secret; working tree clean.
     let dir = git_repo_with_branch_secret();
     // Act: explicit range with the positional reference.
-    let out = bin()
-        .args(["review", "--base", "main", "feat", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(&dir, &["review", "--base", "main", "feat", "--no-model"]);
     // Assert: the range main...feat is reviewed and fails the gate.
     assert_eq!(
         out.status.code(),
@@ -83,11 +71,10 @@ fn review_from_subdirectory_matches_root_invocation() {
     fs::write(dir.join("furet.toml"), "[policy]\nversion = 1\n").unwrap();
     fs::create_dir_all(dir.join("deep/nested")).unwrap();
     // Act: same review from the subdirectory (issue #99: root resolution).
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(dir.join("deep/nested"))
-        .output()
-        .expect("run furet review from subdir");
+    let out = furet(
+        dir.join("deep/nested"),
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert: identical verdict to the root invocation — the finding is
     // found, the repo-root policy resolves, exit 1.
     assert_eq!(
@@ -97,8 +84,7 @@ fn review_from_subdirectory_matches_root_invocation() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     assert_eq!(parsed["summary"]["total"], 1);
     assert_eq!(parsed["findings"][0]["rule_id"], "sec/hardcoded-secret");
     let _ = fs::remove_dir_all(&dir);
@@ -114,11 +100,7 @@ fn review_staged_reads_index_content_not_working_tree() {
     git(&dir, &["add", "staged.py"]);
     fs::write(dir.join("staged.py"), "clean = true\n").unwrap();
     // Act: review only the staged diff.
-    let out = bin()
-        .args(["review", "--staged", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review --staged");
+    let out = furet(&dir, &["review", "--staged", "--no-model"]);
     // Assert: the staged (index) content is what was reviewed.
     assert_eq!(
         out.status.code(),
@@ -145,18 +127,16 @@ fn review_diff_mode_reports_only_added_lines_not_context_lines() {
     body.push_str(SECRET_LINE);
     commit_file(&dir, "code.py", &body);
     git(&dir, &["checkout", "-b", "feat"]);
-    commit_file(&dir, "code.py", &format!("{body}{SECRET_LINE}"));
+    commit_file(&dir, "code.py", format!("{body}{SECRET_LINE}"));
     // Act
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model", "--output", "json"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(
+        &dir,
+        &["review", "--base", "main", "--no-model", "--output", "json"],
+    );
     // Assert: only the added line-22 secret is reported; the line-21 secret
     // is context and stays out.
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let lines: Vec<u64> = parsed["findings"]
         .as_array()
         .expect("findings array")

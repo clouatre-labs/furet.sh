@@ -3,7 +3,7 @@
 
 //! CLI usage/exit-contract tests split from tests/cli.rs (issue #209).
 
-use crate::common::{bin, git_repo_with_branch_secret};
+use crate::common::{bin, furet, git_repo_with_branch_secret};
 use std::fs;
 
 #[test]
@@ -11,11 +11,7 @@ fn review_reference_without_base_is_a_usage_error() {
     // Arrange: a clean tree where the ignored ref used to yield exit 0.
     let dir = git_repo_with_branch_secret();
     // Act
-    let out = bin()
-        .args(["review", "main", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review REFERENCE");
+    let out = furet(&dir, &["review", "main", "--no-model"]);
     // Assert: clap usage error (exit 2) naming the missing --base.
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -58,11 +54,7 @@ fn review_rejects_base_starting_with_dash_before_any_git_invocation() {
     // Arrange: a repo and a `--base` value shaped like an option.
     let dir = git_repo_with_branch_secret();
     // Act
-    let out = bin()
-        .args(["review", "--base=-main", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review --base -...");
+    let out = furet(&dir, &["review", "--base=-main", "--no-model"]);
     // Assert: usage error (exit 2) with our validation message, not a git error.
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -77,11 +69,7 @@ fn review_outside_a_git_repo_exits_two_not_one() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     // Act
-    let out = bin()
-        .args(["review", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review outside a repo");
+    let out = furet(&dir, &["review", "--no-model"]);
     // Assert: fail-closed targeting is an environment error (exit 2).
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);

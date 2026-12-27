@@ -3,7 +3,7 @@
 
 //! Policy and risk-rule tests split from tests/cli.rs (issue #209).
 
-use crate::common::{bin, commit_file, fresh_git_repo, git};
+use crate::common::{commit_file, fresh_git_repo, furet, git};
 use std::fs;
 use std::path::PathBuf;
 
@@ -60,18 +60,17 @@ fn review_needs_human_risk_rule_forces_exit_one_at_every_fail_on_level() {
         // threshold the Suggestion finding satisfies.
         let dir = money_risk_repo("needs_human", "suggestion");
         // Act: review once per --fail-on level.
-        let out = bin()
-            .args([
+        let out = furet(
+            &dir,
+            &[
                 "review",
                 "--base",
                 "main",
                 "--no-model",
                 "--fail-on",
                 fail_on,
-            ])
-            .current_dir(&dir)
-            .output()
-            .expect("run furet review --fail-on");
+            ],
+        );
         // Assert: the needs_human verdict forces exit 1 regardless of
         // --fail-on, including the suggestion-only finding under
         // --fail-on issue (the issue's exact scenario).
@@ -93,11 +92,7 @@ fn review_request_changes_risk_rule_forces_exit_one_under_no_model() {
     // Arrange
     let dir = money_risk_repo("request_changes", "suggestion");
     // Act
-    let out = bin()
-        .args(["review", "--base", "main", "--no-model"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+    let out = furet(&dir, &["review", "--base", "main", "--no-model"]);
     // Assert: request_changes forces exit 1 through the review flow.
     assert_eq!(
         out.status.code(),
@@ -117,18 +112,17 @@ fn review_risk_rule_below_threshold_leaves_exit_zero() {
     // Arrange
     let dir = money_risk_repo("needs_human", "warning");
     // Act
-    let out = bin()
-        .args([
+    let out = furet(
+        &dir,
+        &[
             "review",
             "--base",
             "main",
             "--no-model",
             "--fail-on",
             "issue",
-        ])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet review");
+        ],
+    );
     // Assert
     assert_eq!(
         out.status.code(),
@@ -145,11 +139,7 @@ fn policy_validate_warns_on_bare_string_fail_on() {
     let dir = fresh_git_repo();
     fs::write(dir.join("furet.toml"), "[gate]\nfail_on = \"issue\"\n").unwrap();
     // Act
-    let out = bin()
-        .args(["policy", "validate"])
-        .current_dir(&dir)
-        .output()
-        .expect("run furet policy validate");
+    let out = furet(&dir, &["policy", "validate"]);
     // Assert: warning names the key; the run is not silently defaulted.
     assert_eq!(
         out.status.code(),
@@ -169,16 +159,11 @@ fn policy_file_supplies_environments_to_review_and_scan() {
     let explicit = env_mismatch_repo("other.toml");
     let root = env_mismatch_repo("furet.toml");
     // Act: `review --policy other.toml`, and `scan sub` (issue #172).
-    let review = bin()
-        .args(["review", "--staged", "--no-model", "--policy", "other.toml"])
-        .current_dir(&explicit)
-        .output()
-        .expect("run furet review");
-    let scan = bin()
-        .args(["scan", "sub"])
-        .current_dir(&root)
-        .output()
-        .expect("run furet scan");
+    let review = furet(
+        &explicit,
+        &["review", "--staged", "--no-model", "--policy", "other.toml"],
+    );
+    let scan = furet(&root, &["scan", "sub"]);
     // Assert: each run takes policy and inventory from the same file.
     for out in [review, scan] {
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -196,11 +181,7 @@ fn invalid_environments_table_exits_two() {
     for bad in ["protected = \"production\"", "protectd = [\"production\"]"] {
         fs::write(dir.join("bad.toml"), format!("[environments]\n{bad}\n")).unwrap();
         // Act
-        let out = bin()
-            .args(["policy", "validate", "--policy", "bad.toml"])
-            .current_dir(&dir)
-            .output()
-            .expect("run furet policy validate");
+        let out = furet(&dir, &["policy", "validate", "--policy", "bad.toml"]);
         // Assert: a policy error (exit 2) that points at the bad key.
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");

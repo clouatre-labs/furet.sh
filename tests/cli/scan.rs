@@ -3,7 +3,7 @@
 
 //! Scan-targeting and scan-exit tests split from tests/cli.rs (issue #209).
 
-use crate::common::{bin, fresh_git_repo, git};
+use crate::common::{bin, fresh_git_repo, git, json};
 use crate::fixtures_dir;
 use std::fs;
 use std::path::PathBuf;
@@ -131,8 +131,7 @@ fn scan_inside_a_repo_skips_gitignored_files_and_keeps_tracked_ones() {
     // Assert: the tracked file is scanned; the gitignored file is not.
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{stdout}"));
+    let parsed = json(&stdout);
     let files: Vec<&str> = parsed["findings"]
         .as_array()
         .unwrap()

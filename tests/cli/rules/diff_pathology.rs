@@ -5,7 +5,7 @@
 //! colon-prefixed paths, non-UTF-8 paths, and unloadable gitlinks.
 
 use super::finding_lines;
-use crate::common::{fresh_git_repo, git};
+use crate::common::{commit_file, fresh_git_repo, git, stage_file};
 use crate::review_staged_json;
 use std::fs;
 use std::process::Command;
@@ -17,14 +17,11 @@ fn review_crafted_plus_header_line_does_not_hide_later_hunk() {
     // in hunk 2.
     let dir = fresh_git_repo();
     let base: Vec<String> = (1..=20).map(|i| format!("x{i} = {i}\n")).collect();
-    fs::write(dir.join("app.py"), base.concat()).unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "--no-gpg-sign", "-m", "app"]);
+    commit_file(&dir, "app.py", base.concat());
     let mut changed = base.clone();
     changed[1] = "++ /dev/null\n".to_string();
     changed[11] = "api_key = \"0123456789abcdef0123456789abc167\"\n".to_string();
-    fs::write(dir.join("app.py"), changed.concat()).unwrap();
-    git(&dir, &["add", "-A"]);
+    stage_file(&dir, "app.py", changed.concat());
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert: hunk 2 survives and its secret fails the gate.
@@ -40,12 +37,11 @@ fn review_crafted_plus_header_line_does_not_hide_later_hunk() {
 fn review_staged_colon_prefixed_path_reads_stage_zero() {
     // Arrange (#167): `:1:foo.py` would name stage 1 of `foo.py`.
     let dir = fresh_git_repo();
-    fs::write(
-        dir.join("1:foo.py"),
+    stage_file(
+        &dir,
+        "1:foo.py",
         "api_key = \"0123456789abcdef0123456789abc168\"\n",
-    )
-    .unwrap();
-    git(&dir, &["add", "-A"]);
+    );
     // Act
     let (code, stdout, stderr) = review_staged_json(&dir);
     // Assert
