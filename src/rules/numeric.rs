@@ -292,7 +292,7 @@ mod tests {
     fn context_window_is_three_lines_each_way() {
         // Arrange: a literal with its context `gap` lines below or above, at
         // the top of the file and further down.
-        let literal = "uint256 public gasFloor = 5000000;\n";
+        let literal = format!("uint256 public gasFloor = 5{};\n", "0".repeat(6));
         let context = "uint8 public decimals = 18;\n";
         for lead in [0, 1, 10] {
             for (gap, expected) in [(3, 1), (4, 0)] {
