@@ -163,7 +163,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     }
     // Stale entries are reported by a whole-tree `furet scan` (issue #156):
     // review findings are diff-scoped, so staleness cannot be judged here.
-    let (mut findings, suppressed) = match &suppressions {
+    let (findings, suppressed) = match &suppressions {
         Some(list) => {
             let ignored = suppress::ignored_count(&findings, list);
             if ignored > 0 {
@@ -250,7 +250,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
             }
         })
         .collect();
-    let (verdict, rejected_drops) = policy.apply_gate(&mut findings, risk_area, answers);
+    let (verdict, rejected_drops) = policy.apply_gate(&findings, risk_area, answers);
     // The run reached the gate: record its verdict and outcome class for
     // the telemetry row (issue #216). Pre-gate errors keep the defaults
     // (`none` / `environment`); only an in-flow argument rejection sets

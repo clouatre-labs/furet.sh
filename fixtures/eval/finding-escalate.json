@@ -19,6 +19,11 @@
   },
   "expected": {
     "verdict": "approve",
-    "post_gate": []
+    "post_gate": [
+      {
+        "rule_id": "wf/cron-window",
+        "severity": "info"
+      }
+    ]
   }
 }

@@ -191,7 +191,7 @@ fn every_eval_envelope_replays_to_expected_verdict() {
 
         // Arrange: pinned policy, never policy::load.
         let policy = Policy::default();
-        let mut findings: Vec<Finding> = env.findings.iter().map(build_finding).collect();
+        let findings: Vec<Finding> = env.findings.iter().map(build_finding).collect();
 
         // The recorded diff state must deserialize into the public
         // `ChangedFile` shape and build into a well-formed state payload.
@@ -226,7 +226,7 @@ fn every_eval_envelope_replays_to_expected_verdict() {
         // Act: parse, then gate.
         let answers = decision::parse_answers(&env.answers)
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let (verdict, rejected_drops) = policy.apply_gate(&mut findings, risk_area, Some(&answers));
+        let (verdict, rejected_drops) = policy.apply_gate(&findings, risk_area, Some(&answers));
 
         // Assert: verdict, rejected drops, then post-gate findings.
         let expected_verdict = env.expected.verdict.as_deref().expect("expected verdict");

@@ -56,7 +56,7 @@ furet rules list
 furet policy validate
 ```
 
-Exit codes: `0` = clean/approved, `1` = findings at/above `--fail-on` or `request_changes`/`needs_human`, `2` = usage or runtime error.
+Exit codes: `0` = clean/approved, `1` = findings at/above `--fail-on` or a `request_changes`/`needs_human` verdict from a config-driven `[risk]` rule (Layer 1 answers are advisory and never gate), `2` = usage or runtime error.
 
 ## Example
 
@@ -74,13 +74,13 @@ suggestion  parse/fail-open-cast  src/config.ts:41
 Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 ```
 
-`risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; `[risk]` rules and `[gate] needs_human_threshold` in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict. The CLI surface and `furet.report/v1` JSON are the public contracts; the Rust library is internal and not a stable API.
+`risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; Layer 1 is advisory: its answers are displayed and recorded but never change the findings or the verdict, so the model can never block. Config-driven `[risk]` rules in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict deterministically. The CLI surface and `furet.report/v1` JSON are the public contracts; the Rust library is internal and not a stable API.
 
 ## Agent Contract
 
 Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout: `schema`, `findings`, `summary`; `review` additionally carries the gate fields (`layer`, `risk_area`, `verdict`, `layer1`, and `suppressed` when findings were suppressed).
 
-Exit codes: `0` clean/approved, `1` findings at/above `--fail-on` or verdict `request_changes`/`needs_human`, `2` usage or runtime error. Self-repair loop: apply each finding's `remediation`, re-run until exit `0`; stop and escalate if the verdict is `needs_human`.
+Exit codes: `0` clean/approved, `1` findings at/above `--fail-on` or a `request_changes`/`needs_human` verdict from a `[risk]` rule (Layer 1 answers are advisory and never gate), `2` usage or runtime error. Self-repair loop: apply each finding's `remediation`, re-run until exit `0`.
 
 The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-reference) §9.
 
@@ -129,7 +129,7 @@ jobs:
         with: { sarif_file: furet.sarif }
 ```
 
-`furet review` exits `1` when findings meet the `--fail-on` threshold or the verdict is `request_changes`/`needs_human`, which fails the step; set `continue-on-error: true` for advisory mode. Because `furet-suppress.toml` and `furet.toml` are read from the PR head, a PR could suppress its own findings: pass `--no-suppress` and an explicit `--fail-on` in CI and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
+`furet review` exits `1` when findings meet the `--fail-on` threshold or a config-driven `[risk]` rule yields a `request_changes`/`needs_human` verdict, which fails the step; the model's answers are advisory and never gate; set `continue-on-error: true` for advisory mode. Because `furet-suppress.toml` and `furet.toml` are read from the PR head, a PR could suppress its own findings: pass `--no-suppress` and an explicit `--fail-on` in CI and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
 
 ## Rules
 
