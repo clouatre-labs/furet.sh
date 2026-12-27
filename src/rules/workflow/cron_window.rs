@@ -13,8 +13,12 @@ use std::sync::LazyLock;
 pub struct CronWindow;
 
 static CRON_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?im)^[ \t]*(?:-\s*)?cron:\s*['\"]?([^'\"\n]+)['\"]?"#).expect("valid regex")
+    Regex::new(r#"(?im)^[ \t]*(?:-\s*)?cron:\s*(['\"]?)([^'\"\n]+)['\"]?"#).expect("valid regex")
 });
+
+/// Where YAML ends a plain scalar: `#` at its start or after whitespace.
+static YAML_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|\s)#").expect("valid regex"));
 
 fn field_is_restricted(field: &str) -> bool {
     !field.contains('*')
@@ -41,7 +45,14 @@ impl Rule for CronWindow {
         let mut findings = Vec::new();
         for cap in CRON_LINE.captures_iter(content) {
             let whole = cap.get(0).expect("match 0 exists");
-            let expr = cap.get(1).expect("group 1 exists").as_str().trim();
+            // A quoted value ends at its closing quote, so a `#` inside it is
+            // cron text; an unquoted value ends at a comment (issue #292).
+            let value = &cap[2];
+            let expr = match YAML_COMMENT.find(value) {
+                Some(comment) if cap[1].is_empty() => &value[..comment.start()],
+                _ => value,
+            }
+            .trim();
             let line = line_at(content, whole.start());
             let fields: Vec<&str> = expr.split_whitespace().collect();
             let message = if fields.len() != 5 {
@@ -81,6 +92,23 @@ mod cron_tests {
         assert!(msg.contains("OR semantics"), "message: {msg}");
         assert!(msg.contains("either matches"), "message: {msg}");
         assert!(!msg.contains("AND semantics"), "message: {msg}");
+    }
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::*;
+
+    #[test]
+    fn message_leaves_out_the_comment_after_an_unquoted_cron() {
+        // Arrange: four fields, then a comment that would make it six.
+        let content = "on:\n  schedule:\n    - cron: 0 5 * * # weekly\n";
+        // Act
+        let findings = CronWindow.check("w.yml", content, &Policy::default());
+        // Assert
+        assert_eq!(findings.len(), 1);
+        let msg = &findings[0].message;
+        assert!(msg.contains("`0 5 * *` has 4 fields"), "message: {msg}");
     }
 }
 

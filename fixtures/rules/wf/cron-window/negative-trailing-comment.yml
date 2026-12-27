@@ -1,0 +1,11 @@
+name: trailing-comment
+on:
+  schedule:
+    - cron: 0 5 * * 1 # weekly, it's Monday
+    - cron: "0 5 * * 2" # weekly
+    - cron: '0 5 * * 3' # weekly
+jobs:
+  weekly:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: make report
