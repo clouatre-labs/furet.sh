@@ -57,7 +57,8 @@ pub trait Rule: Sync {
     /// rules are unaffected. Rules never see raw diff text: the harness
     /// and `review` perform the parsing, rules stay pure. `removed_lines`
     /// stays internal here and is never serialized into any payload.
-    fn check_diff(&self, _path: &str, _diff: &[ChangedFile]) -> Vec<Finding> {
+    /// `content` is the file's post-image.
+    fn check_diff(&self, _path: &str, _content: &str, _diff: &[ChangedFile]) -> Vec<Finding> {
         Vec::new()
     }
     /// Whether findings are file-level (issue #105): such rules are

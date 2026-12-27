@@ -121,7 +121,8 @@ fn every_fixture_dir_matches_expected_findings() {
         // from the plain check() loop above): the harness parses each
         // diff with parse_unified_diff and feeds the result to
         // check_diff, so rules stay pure and the finding list asserts
-        // per-file multiplicity the same way.
+        // per-file multiplicity the same way. A diff fixture has no
+        // post-image, so the content is empty.
         let mut diff_entries: Vec<PathBuf> = fs::read_dir(&dir)
             .expect("read fixture dir")
             .filter_map(Result::ok)
@@ -137,7 +138,7 @@ fn every_fixture_dir_matches_expected_findings() {
                 .to_string();
             let content = fs::read_to_string(&file).expect("utf8 fixture");
             let files = parse_unified_diff(&content);
-            for _ in rule.check_diff(&name, &files) {
+            for _ in rule.check_diff(&name, "", &files) {
                 actual.push(name.clone());
             }
         }
