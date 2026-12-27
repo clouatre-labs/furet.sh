@@ -1,56 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright © 2026 clouatre-labs
 
-//! `--name-status -z` parsing: the authoritative changed-file list.
+//! `--raw -z` parsing: the authoritative changed-file list.
 
 use anyhow::anyhow;
 
-/// Parse `git diff --name-status -z` output into changed-file paths
-/// (destination side). Returns an error on any record that does not match
-/// the status grammar — fail closed instead of skipping the file.
-/// Deletions are skipped (no added content to review).
-pub fn parse_name_status(output: &str) -> anyhow::Result<Vec<String>> {
+/// Parse `git diff --raw -z` output into (path, blob id) pairs of the
+/// destination side: `:<modes> <oids> <status>` NUL `<path>` NUL per record.
+/// A submodule has no blob, so its id is empty. Deletions are skipped (no
+/// added content to review). Returns an error on any record that does not
+/// match the status grammar: fail closed instead of skipping the file.
+pub fn parse_raw(output: &str) -> anyhow::Result<Vec<(String, String)>> {
     let mut paths = Vec::new();
     let mut tokens = output.split('\0').filter(|t| !t.is_empty());
-    while let Some(status) = tokens.next() {
-        let kind =
-            status_kind(status).ok_or_else(|| anyhow!("unparseable diff header: {status:?}"))?;
+    while let Some(record) = tokens.next() {
+        // `:<src mode> <dst mode> <src oid> <dst oid> <status>`
+        let mut fields = record.strip_prefix(':').unwrap_or_default().rsplit(' ');
+        let (kind, oid) = fields
+            .next()
+            .and_then(status_kind)
+            .zip(fields.next())
+            .ok_or_else(|| anyhow!("unparseable diff header: {record:?}"))?;
+        let mut path = || {
+            tokens
+                .next()
+                .ok_or_else(|| anyhow!("unparseable diff header: {record:?} lacks a path"))
+        };
         // Rename/copy records carry two paths (src, dst); all others one.
-        match kind {
-            'R' | 'C' => {
-                let src = tokens.next().ok_or_else(|| {
-                    anyhow!("unparseable diff header: rename record {status:?} has no paths")
-                })?;
-                let dst = tokens.next().ok_or_else(|| {
-                    anyhow!("unparseable diff header: rename record {status:?} has one path")
-                })?;
-                let _ = src;
-                if !dst.is_empty() {
-                    paths.push(dst.to_string());
-                }
-            }
-            'D' => {
-                // Deleted file: consume its path, contribute nothing.
-                if tokens.next().is_none() {
-                    return Err(anyhow!(
-                        "unparseable diff header: deletion record {status:?} has no path"
-                    ));
-                }
-            }
-            _ => {
-                let path = tokens.next().ok_or_else(|| {
-                    anyhow!("unparseable diff header: status record {status:?} has no path")
-                })?;
-                if !path.is_empty() {
-                    paths.push(path.to_string());
-                }
-            }
+        if matches!(kind, 'R' | 'C') {
+            path()?;
+        }
+        let dst = path()?;
+        if kind != 'D' {
+            // `fields` is past the ids: next are the source id and dst mode.
+            let oid = if fields.nth(1) == Some("160000") {
+                ""
+            } else {
+                oid
+            };
+            paths.push((dst.to_string(), oid.to_string()));
         }
     }
     Ok(paths)
 }
 
-/// Validate a `-z` name-status token and return its status kind: one or
+/// Validate a raw status token and return its kind: one or
 /// two uppercase letters optionally followed by a rename/copy score
 /// (e.g. `M`, `AM`, `R100`).
 fn status_kind(status: &str) -> Option<char> {
@@ -144,21 +138,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_name_status_handles_spaces_non_ascii_renames_and_deletions() {
-        // Arrange: NUL-delimited name-status output (forced explicit
+    fn parse_raw_handles_spaces_non_ascii_renames_and_deletions() {
+        // Arrange: NUL-delimited raw output (forced explicit
         // prefixes; paths carry no a/ or b/ prefix in status records),
         // including a path with a space, a non-ASCII path, a rename and a
         // deletion (diff.noprefix users get the same bare-path shape).
-        let output = "M\0src/my file.py\0A\0docs/r\u{e9}sum\u{e9}.md\0R100\0old name.rs\0new name.rs\0D\0src/gone.rs\0";
+        let output = ":100644 100644 a1 b1 M\0src/my file.py\0:000000 100644 00 b2 A\0docs/r\u{e9}sum\u{e9}.md\0:100644 100644 a3 a3 R100\0old name.rs\0new name.rs\0:100644 000000 a4 00 D\0src/gone.rs\0";
         // Act
-        let paths = parse_name_status(output).unwrap();
+        let paths = parse_raw(output).unwrap();
         // Assert: deletions contribute nothing; renames attribute the new path.
         assert_eq!(
             paths,
             vec![
-                "src/my file.py".to_string(),
-                "docs/r\u{e9}sum\u{e9}.md".to_string(),
-                "new name.rs".to_string(),
+                ("src/my file.py".to_string(), "b1".to_string()),
+                ("docs/r\u{e9}sum\u{e9}.md".to_string(), "b2".to_string()),
+                ("new name.rs".to_string(), "a3".to_string()),
             ]
         );
     }
@@ -203,30 +197,36 @@ mod tests {
     }
 
     #[test]
-    fn parse_name_status_keeps_paths_verbatim_without_prefix_stripping() {
+    fn parse_raw_keeps_paths_verbatim_without_prefix_stripping() {
         // Arrange: real top-level a/ and b/ directories must not lose
         // their prefixes (issue #105 regression: strip_prefix_token
-        // corrupted them into silent file_content misses).
-        let output = "A\0a/k.py\0A\0b/k.py\0";
+        // corrupted them into silent content misses).
+        let output = ":000000 100644 00 b1 A\0a/k.py\0:000000 100644 00 b1 A\0b/k.py\0";
         // Act
-        let paths = parse_name_status(output).unwrap();
+        let paths = parse_raw(output).unwrap();
         // Assert
-        assert_eq!(paths, vec!["a/k.py".to_string(), "b/k.py".to_string()]);
+        assert_eq!(
+            paths,
+            vec![
+                ("a/k.py".to_string(), "b1".to_string()),
+                ("b/k.py".to_string(), "b1".to_string())
+            ]
+        );
     }
 
     #[test]
-    fn parse_name_status_rejects_unparseable_header_instead_of_skipping() {
+    fn parse_raw_rejects_unparseable_header_instead_of_skipping() {
         // Arrange: a record whose status token is not a status grammar
         // match (a bare path, as if the stream was misaligned).
-        let output = "M\0src/a.py\0src/suspicious-path-without-status.py\0";
+        let output = ":100644 100644 a1 b1 M\0src/a.py\0src/suspicious-path-without-status.py\0";
         // Act + Assert: hard error (exit 2 upstream), never a silent skip.
-        let err = parse_name_status(output).unwrap_err();
+        let err = parse_raw(output).unwrap_err();
         assert!(err.to_string().contains("unparseable diff header"));
     }
 
     #[test]
     fn status_kind_rejects_non_status_tokens() {
-        // Arrange: tokens that are not valid name-status kinds.
+        // Arrange: tokens that are not valid status kinds.
         // Act + Assert: `??` (untracked) and lowercase kinds are rejected
         // fail-closed rather than parsed as a status (pinning test for the
         // fixed behavior; see issue #106) while valid kinds still parse.

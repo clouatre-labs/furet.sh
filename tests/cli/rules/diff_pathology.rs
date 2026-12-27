@@ -5,7 +5,7 @@
 //! colon-prefixed paths, non-UTF-8 paths, and unloadable gitlinks.
 
 use super::finding_lines;
-use crate::common::{commit_file, fresh_git_repo, git, stage_file};
+use crate::common::{commit_file, fresh_git_repo, furet, git, stage_file, unique_temp_dir};
 use crate::review_staged_json;
 use std::fs;
 use std::process::Command;
@@ -106,4 +106,52 @@ fn review_staged_unloadable_gitlink_stays_non_fatal() {
     // Assert
     assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_staged_gitlink_with_a_local_commit_has_no_content() {
+    // Arrange (#278): the gitlink names a commit this repository does hold,
+    // whose own patch is longer than the oversize-file threshold.
+    let dir = fresh_git_repo();
+    commit_file(&dir, "big.txt", "line\n".repeat(500));
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("run git");
+    let head = String::from_utf8_lossy(&out.stdout);
+    let cacheinfo = format!("160000,{},sub", head.trim());
+    git(&dir, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert: the commit is not reviewed as if it were the file's content.
+    assert_eq!(code, 0, "stderr: {stderr}\nstdout: {stdout}");
+    assert!(!stdout.contains("oversize-file"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_in_a_partial_clone_does_not_fetch_a_submodule_commit() {
+    // Arrange (#278): in a partial clone, git tries to fetch any object the
+    // clone lacks, and dies when the remote does not have it either.
+    let origin = fresh_git_repo();
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    let cacheinfo = format!("160000,{},sub", "5".repeat(40));
+    git(
+        &origin,
+        &["update-index", "--add", "--cacheinfo", &cacheinfo],
+    );
+    git(&origin, &["commit", "--no-gpg-sign", "-m", "add submodule"]);
+    let clone = unique_temp_dir("furet-partial-clone");
+    let url = format!("file://{}", origin.display());
+    let target = clone.to_str().unwrap();
+    git(&origin, &["clone", "--filter=blob:none", &url, target]);
+    // Act
+    let out = furet(&clone, &["review", "--no-model", "--base", "HEAD~1"]);
+    // Assert
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&origin);
+    let _ = fs::remove_dir_all(&clone);
 }

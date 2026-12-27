@@ -98,7 +98,8 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     } else {
         DiffTarget::WorkingTree
     };
-    let files = changed_files(&repo_root, &target)?;
+    let (files, oids): (Vec<_>, Vec<_>) = changed_files(&repo_root, &target)?.into_iter().unzip();
+    let mut contents = diff::Contents::open(&repo_root, &target)?;
 
     // Apply path-applicable rules to the full content of each changed
     // file, but report findings only on added lines (issue #102): a
@@ -106,7 +107,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // by this diff. Unreadable or binary files contribute path-only checks.
     let rules = registry();
     let mut findings: Vec<Finding> = Vec::new();
-    for f in &files {
+    for (f, oid) in files.iter().zip(&oids) {
         let ranges = f.added_ranges();
         // Files whose diff carries no hunks at all (pure renames, mode-only
         // or binary changes) are reviewed in full (issue #105): there is
@@ -115,7 +116,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         // added lines) and stay line-scoped, so pre-existing issues on
         // untouched lines are not resurrected.
         let unscoped = f.hunks.is_empty();
-        let content = diff::file_content(&repo_root, &target, &f.path).unwrap_or_default();
+        let content = contents.read(&f.path, oid)?;
         for r in rules.iter().filter(|r| r.applies(&f.path)) {
             // Whole-file rules (hygiene/*, wf/missing-permission,
             // wf/pull-request-target) are exempt from the added-lines
