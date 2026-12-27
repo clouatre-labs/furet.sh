@@ -6,12 +6,13 @@
 mod parse;
 mod unified;
 
-pub use parse::{dst_path_from_plus_line, parse_name_status};
+pub use parse::{dst_path_from_plus_line, parse_raw};
 pub use unified::{hunk_added_range, parse_unified_diff};
 
 use anyhow::{Context, Ok, anyhow};
-use std::path::Path;
-use std::process::Command;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
 /// A file changed in a diff, with its unified-diff hunks.
 #[derive(Debug, Clone)]
@@ -59,109 +60,85 @@ pub enum DiffTarget {
     Range { base: String, reference: String },
 }
 
-/// Run `git diff` for the target and parse the unified diff.
-pub fn changed_files(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Vec<ChangedFile>> {
-    // The authoritative file list comes from `--name-status -z` (issue #99):
-    // NUL-delimited records survive paths with spaces/newlines and are
-    // immune to `diff.noprefix` config, because the status records carry
-    // bare paths. An unparseable record is a hard error (exit 2), never a
-    // silently skipped file.
-    let mut status_cmd = Command::new("git");
-    status_cmd
-        .arg("-C")
-        .arg(repo_root)
-        .arg("-c")
-        .arg("core.quotePath=false")
-        .arg("diff")
-        .arg("--name-status")
-        .arg("-z")
-        .arg("--no-color")
-        .arg("--no-ext-diff")
-        // Explicit prefixes so a user's diff.noprefix=true cannot corrupt
-        // any prefixed output shape.
-        .arg("--src-prefix=a/")
-        .arg("--dst-prefix=b/");
-    push_target_args(&mut status_cmd, target);
-    let status_out = status_cmd
+/// Run `git diff` for the target and parse the unified diff: each changed
+/// file with its destination blob id (all zeros for an unstaged edit).
+pub fn changed_files(
+    repo_root: &Path,
+    target: &DiffTarget,
+) -> anyhow::Result<Vec<(ChangedFile, String)>> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(repo_root).args([
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        // The authoritative file list comes from `--raw -z` (issue #99):
+        // NUL-delimited records survive paths with spaces/newlines and are
+        // immune to `diff.noprefix` config, because they carry bare paths.
+        // An unparseable record is a hard error (exit 2), never a silently
+        // skipped file.
+        "--raw",
+        "--no-abbrev",
+        "-z",
+        // Hunks and added lines come from the patch in the same output
+        // (used by rules and the decision layer). Zero context: added
+        // ranges must cover only truly added lines (issue #102), not the
+        // default ±3 context lines around them.
+        "--patch",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        // Explicit prefixes keep the `+++ b/` parse stable regardless of
+        // user config such as diff.noprefix=true.
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]);
+    match target {
+        DiffTarget::WorkingTree => cmd.arg("HEAD"),
+        DiffTarget::Staged => cmd.arg("--cached"),
+        DiffTarget::Range { base, reference } => cmd.arg(format!("{base}...{reference}")),
+    };
+    let out = cmd
         .output()
         .context("failed to run git diff; is git installed?")?;
-    if !status_out.status.success() {
+    if !out.status.success() {
         return Err(anyhow!(
             "git diff failed: {}",
-            String::from_utf8_lossy(&status_out.stderr).trim()
+            String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
+    // An empty NUL-terminated field separates the raw records from the
+    // patch; paths are never empty, so the first `\0\0` is that boundary.
+    let end = out.stdout.windows(2).position(|w| w == b"\0\0");
+    let (raw, patch) = out.stdout.split_at(end.unwrap_or(out.stdout.len()));
     // Strict decode: a lossy U+FFFD path would never resolve to content,
     // so the file would be reviewed as empty and silently pass (#167).
     // File content stays lossy; only the path list must round-trip.
-    let status = String::from_utf8(status_out.stdout).map_err(|_| {
+    let raw = std::str::from_utf8(raw).map_err(|_| {
         anyhow!(
             "git diff names a changed path that is not valid UTF-8; furet cannot review it (rename the file to a UTF-8 name)"
         )
     })?;
-    let paths = parse_name_status(&status)?;
-
-    // Hunks and added lines come from the unified diff (used by rules and
-    // the decision layer); same explicit prefixes, so the `+++ b/` parse
-    // below is stable regardless of user config.
-    let mut hunks_cmd = Command::new("git");
-    hunks_cmd
-        .arg("-C")
-        .arg(repo_root)
-        .arg("-c")
-        .arg("core.quotePath=false")
-        .arg("diff")
-        // Zero context: added ranges must cover only truly added lines
-        // (issue #102), not the default ±3 context lines around them.
-        .arg("--unified=0")
-        .arg("--no-color")
-        .arg("--no-ext-diff")
-        .arg("--src-prefix=a/")
-        .arg("--dst-prefix=b/");
-    push_target_args(&mut hunks_cmd, target);
-    let hunks_out = hunks_cmd
-        .output()
-        .context("failed to run git diff; is git installed?")?;
-    if !hunks_out.status.success() {
-        return Err(anyhow!(
-            "git diff failed: {}",
-            String::from_utf8_lossy(&hunks_out.stderr).trim()
-        ));
-    }
-    let hunks_by_path = parse_unified_diff(&String::from_utf8_lossy(&hunks_out.stdout))
+    let paths = parse_raw(raw)?;
+    let patch = String::from_utf8_lossy(patch);
+    let hunks_by_path = parse_unified_diff(patch.trim_start_matches('\0'))
         .into_iter()
         .map(|f| (f.path, f.hunks))
         .collect::<std::collections::BTreeMap<_, _>>();
 
     Ok(paths
         .into_iter()
-        .map(|path| ChangedFile {
-            hunks: hunks_by_path.get(&path).cloned().unwrap_or_default(),
-            path,
+        .map(|(path, oid)| {
+            let hunks = hunks_by_path.get(&path).cloned().unwrap_or_default();
+            (ChangedFile { path, hunks }, oid)
         })
         .collect())
-}
-
-/// Append the target-specific revision arguments to a `git diff` command.
-fn push_target_args(cmd: &mut Command, target: &DiffTarget) {
-    match target {
-        DiffTarget::WorkingTree => {
-            cmd.arg("HEAD");
-        }
-        DiffTarget::Staged => {
-            cmd.arg("--cached");
-        }
-        DiffTarget::Range { base, reference } => {
-            cmd.arg(format!("{base}...{reference}"));
-        }
-    }
 }
 
 /// Resolve the repository root once via `git rev-parse --show-toplevel`
 /// (issue #99). Failure is an environment error (exit 2 via main), never
 /// a gate failure: a review outside a repo or with a broken git must not
 /// be mistaken for a findings verdict.
-pub fn repo_root() -> anyhow::Result<std::path::PathBuf> {
+pub fn repo_root() -> anyhow::Result<PathBuf> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()
@@ -174,47 +151,65 @@ pub fn repo_root() -> anyhow::Result<std::path::PathBuf> {
     }
     let root = String::from_utf8(output.stdout.trim_ascii_end().to_vec())
         .map_err(|e| anyhow!("git rev-parse output is not UTF-8: {e}"))?;
-    Ok(std::path::PathBuf::from(root))
+    Ok(PathBuf::from(root))
 }
 
-/// Load the full content of a changed file for rule checking.
-/// The working tree reads from disk; the staged target reads the index
-/// content via `git show :0:path` (issue #99) so a staged change hidden
-/// by a later unstaged edit is still reviewed, and the explicit stage
-/// keeps a path like `1:foo.py` from naming stage 1 of `foo.py` (#167);
-/// a range target reads the file at the reference commit via `git show`.
-pub fn file_content(repo_root: &Path, target: &DiffTarget, path: &str) -> Option<String> {
-    match target {
-        // Lossy decode so files containing NUL bytes are still read as
-        // text and reviewed, not silently skipped (issue #105).
-        DiffTarget::WorkingTree => std::fs::read(repo_root.join(path))
-            .ok()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
-        DiffTarget::Staged => {
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(repo_root)
-                .arg("show")
-                .arg(format!(":0:{path}"))
-                .output()
-                .ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+/// Full content of changed files for rule checking. The working tree reads
+/// from disk; staged and range targets read the diff's destination blobs by
+/// object id through one `git cat-file --batch` process, so a staged change
+/// hidden by a later unstaged edit is still reviewed (issue #99) and no
+/// path is ever parsed as a revision (#167).
+pub enum Contents {
+    Disk(PathBuf),
+    Blobs(ChildStdin, BufReader<ChildStdout>),
+}
+
+impl Contents {
+    pub fn open(repo_root: &Path, target: &DiffTarget) -> anyhow::Result<Self> {
+        if matches!(target, DiffTarget::WorkingTree) {
+            return Ok(Self::Disk(repo_root.to_path_buf()));
         }
-        DiffTarget::Range { reference, .. } => {
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(repo_root)
-                .arg("show")
-                .arg(format!("{reference}:{path}"))
-                .output()
-                .ok()?;
-            if !output.status.success() {
-                return None;
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(repo_root)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("failed to run git cat-file; is git installed?")?;
+        let stdin = child.stdin.take().context("git cat-file stdin")?;
+        let stdout = child.stdout.take().context("git cat-file stdout")?;
+        Ok(Self::Blobs(stdin, BufReader::new(stdout)))
+    }
+
+    /// Content of one changed file, decoded lossily so files containing NUL
+    /// bytes are still reviewed (issue #105). Empty when there is none to
+    /// read: a submodule, or a file unreadable on disk.
+    pub fn read(&mut self, path: &str, oid: &str) -> anyhow::Result<String> {
+        let bytes = match self {
+            Self::Disk(root) => std::fs::read(root.join(path)).unwrap_or_default(),
+            // Asking for a submodule's commit would make a partial clone try
+            // to fetch it, and die (#278).
+            Self::Blobs(..) if oid.is_empty() => Vec::new(),
+            Self::Blobs(stdin, stdout) => {
+                stdin.write_all(format!("{oid}\n").as_bytes())?;
+                let mut header = String::new();
+                stdout.read_line(&mut header)?;
+                // `<oid> <type> <size>` then the payload and a newline; an
+                // unmerged path has an all-zero id, which is `missing`.
+                match header.split_whitespace().collect::<Vec<_>>()[..] {
+                    [_, "missing"] => Vec::new(),
+                    [_, _, size] => {
+                        let mut buf = vec![0; size.parse::<usize>()? + 1];
+                        stdout.read_exact(&mut buf)?;
+                        buf.pop();
+                        buf
+                    }
+                    _ => return Err(anyhow!("git cat-file failed on {path:?}: {header:?}")),
+                }
             }
-            Some(String::from_utf8_lossy(&output.stdout).into_owned())
-        }
+        };
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
