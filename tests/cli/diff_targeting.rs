@@ -5,6 +5,7 @@
 
 use crate::common::{
     SECRET_LINE, commit_file, fresh_git_repo, furet, git, git_repo_with_branch_secret, json,
+    stage_file,
 };
 use crate::review_staged_json;
 use std::fs;
@@ -166,5 +167,53 @@ fn review_with_diff_noprefix_config_still_finds_secrets() {
     // Assert
     assert_eq!(code, 1, "stderr: {stderr}");
     assert!(stdout.contains("sec/hardcoded-secret"), "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_ignores_a_textconv_driver() {
+    // Arrange (#287): the driver drops three lines, which would shift the
+    // hunk ranges off the added line.
+    let dir = fresh_git_repo();
+    commit_file(&dir, ".gitattributes", "*.py diff=up\n");
+    commit_file(&dir, "a.py", "1\n2\n3\n4\n5\n");
+    git(&dir, &["config", "diff.up.textconv", "sed 1,3d"]);
+    stage_file(&dir, "a.py", format!("1\n2\n3\n4\n5\n{SECRET_LINE}"));
+    // Act
+    let (code, stdout, stderr) = review_staged_json(&dir);
+    // Assert
+    assert_eq!(code, 1, "stderr: {stderr}\nstdout: {stdout}");
+    assert_eq!(json(&stdout)["findings"][0]["line"], 6, "stdout: {stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_works_with_a_tracked_file_named_head() {
+    // Arrange (#288): `HEAD` names both a revision and a file.
+    let dir = fresh_git_repo();
+    commit_file(&dir, "HEAD", "x\n");
+    stage_file(&dir, "a.py", SECRET_LINE);
+    // Act
+    let out = furet(&dir, &["review", "--no-model"]);
+    // Assert
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_unknown_base_exits_two_even_when_a_file_has_that_name() {
+    // Arrange (#288): the file name must not turn the range into a path.
+    let dir = fresh_git_repo();
+    commit_file(&dir, "nope...HEAD", "x\n");
+    // Act
+    let out = furet(&dir, &["review", "--base", "nope", "--no-model"]);
+    // Assert: git's own error names the range.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("bad revision 'nope...HEAD'"),
+        "stderr: {stderr}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
