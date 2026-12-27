@@ -155,7 +155,7 @@ Core questions (stamped via `context.wording_version` = `WORDING_VERSION = 2` in
 
 `risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically by `decision::classify_risk_area` in priority order `money > auth > ci > data > none` from changed file paths and added lines, and is included in `build_state` as `context.risk_area`.
 
-State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns plus whole PEM private-key blocks (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. Layer 1 is advisory (issue #266): the model's answers are displayed and recorded but never change the findings or the verdict, so the model can never block the run. The verdict comes only from the deterministic `[risk]` rules — a `[risk]` rule match yielding `request_changes` / `needs_human` on a finding at/above its `min_severity` fails the gate with exit `1`; the model's `needs_human` probability (compared against `[gate] needs_human_threshold` for calibration and reporting only) has no gating effect. This supersedes the issue #205 exit-1 promise for Layer 1 only.
+State: metadata-only summaries plus each file's added lines and `@@` hunk headers, all redacted through the Layer 0 secret patterns plus whole PEM private-key blocks (`[redacted]`) before any payload leaves the process, byte-capped at 4 KiB per file / 32 KiB total; truncation is marked with a boolean. Files with no retained added lines degrade to metadata-only summaries. Layer 1 is advisory (issue #266): the model's answers are displayed and recorded but never change the findings or the verdict, so the model can never block the run. The verdict comes only from the deterministic `[risk]` rules — a `[risk]` rule match yielding `request_changes` / `needs_human` on a finding at/above its `min_severity` fails the gate with exit `1`; the model's `needs_human` probability is reported and has no gating effect (`[gate] needs_human_threshold` is parsed and shown by `policy validate`, and compared with nothing). This supersedes the issue #205 exit-1 promise for Layer 1 only.
 
 ### 8.3 Policy table (furet.toml, versioned)
 
@@ -211,7 +211,7 @@ furet rules list             List rule IDs, severities, confidence, and descript
 |---|---|
 | 0 | Clean / `approve` with no findings at or above `--fail-on` |
 | 1 | Findings at or above `--fail-on`, or `verdict` is `request_changes` / `needs_human` from a config-driven `[risk]` rule (Layer 1 answers are advisory and never gate; supersedes the #205 exit-1 promise for Layer 1 only) |
-| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, an unparseable diff header, an invalid `furet.toml`, or a corrupt `furet-suppress.toml` on `review` (fail-closed targeting never yields a findings verdict) |
+| 2 | Usage or runtime error — including review outside a git repository, a `--base` value starting with `-`, REFERENCE without `--base`, `--staged` combined with `--base` or REFERENCE, an unparseable diff header, an invalid `furet.toml`, or a corrupt `furet-suppress.toml` (fail-closed targeting never yields a findings verdict) |
 | 101 | Rust panic — panic strategy stays `unwind` (§12); a panic keeps the Rust exit code 101 and is a bug, never a normal verdict |
 
 ### Report format (text)

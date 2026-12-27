@@ -16,7 +16,7 @@ Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/
 
 ![furet demo](docs/demo.gif)
 
-Scene 1: Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline. Scene 2: the same review with Layer 1 on — one decision-model call that returns a gate verdict (`NEEDS_HUMAN` here). See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
+Scene 1: Layer 0 runs deterministic rules over a `main...HEAD` diff — keyless and offline. Scene 2: the same review with Layer 1 on — one advisory decision-model call. The recording predates #266, when the model could still gate, so it ends in `NEEDS_HUMAN`; the same run now prints `APPROVE`. See [CONTRIBUTING.md](CONTRIBUTING.md) to regenerate the demo.
 
 ## Install
 
