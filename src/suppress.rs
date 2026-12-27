@@ -17,6 +17,7 @@
 
 use crate::findings::Finding;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The on-disk shape of `furet-suppress.toml`.
@@ -24,6 +25,9 @@ use std::path::Path;
 struct SuppressFile {
     #[serde(default)]
     findings: Vec<SuppressedFinding>,
+    /// Undeclared top-level keys, kept so [`load`] can warn on them.
+    #[serde(flatten, skip_serializing)]
+    unknown: BTreeMap<String, toml::Value>,
 }
 
 /// One accepted finding: its fingerprint plus an optional reason.
@@ -83,17 +87,28 @@ pub fn is_suppressible(f: &Finding) -> bool {
 /// Load `furet-suppress.toml` from the repo root (issue #99: resolved via
 /// `git rev-parse --show-toplevel`, not the invocation cwd). A missing file
 /// is a transparent no-op (`Ok(None)`); a corrupt file is a loud
-/// environment error (fail closed, exit 2 via main).
+/// environment error (fail closed, exit 2 via main). Unknown top-level
+/// keys warn on stderr.
 pub fn load(repo_root: &Path) -> anyhow::Result<Option<Vec<SuppressedFinding>>> {
+    let Some(file) = read(repo_root)? else {
+        return Ok(None);
+    };
+    for key in file.unknown.keys() {
+        eprintln!("unknown top-level key {key:?} in furet-suppress.toml; ignored");
+    }
+    Ok(Some(file.findings))
+}
+
+fn read(repo_root: &Path) -> anyhow::Result<Option<SuppressFile>> {
     let path = repo_root.join("furet-suppress.toml");
     if !path.is_file() {
         return Ok(None);
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("suppress file not readable: {}: {e}", path.display()))?;
-    let parsed: SuppressFile = toml::from_str(&text)
-        .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))?;
-    Ok(Some(parsed.findings))
+    toml::from_str(&text)
+        .map(Some)
+        .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))
 }
 
 /// Merge `findings` into the repo root's `furet-suppress.toml`,
@@ -101,7 +116,7 @@ pub fn load(repo_root: &Path) -> anyhow::Result<Option<Vec<SuppressedFinding>>> 
 /// reasons are preserved; only new fingerprints are appended. Findings
 /// that are not [`is_suppressible`] are never written.
 pub fn merge_and_save(repo_root: &Path, findings: &[Finding]) -> anyhow::Result<()> {
-    let mut entries = load(repo_root)?.unwrap_or_default();
+    let mut entries = read(repo_root)?.unwrap_or_default().findings;
     for f in findings.iter().filter(|f| is_suppressible(f)) {
         let fp = fingerprint_finding(f);
         if !entries.iter().any(|e| e.fingerprint == fp) {
@@ -112,7 +127,10 @@ pub fn merge_and_save(repo_root: &Path, findings: &[Finding]) -> anyhow::Result<
         }
     }
     entries.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
-    let file = SuppressFile { findings: entries };
+    let file = SuppressFile {
+        findings: entries,
+        ..Default::default()
+    };
     let body = toml::to_string_pretty(&file)?;
     let header = "# Accepted findings (furet-suppress.toml).\n\
                   # Created by `furet review --record`. Fingerprints cover rule id,\n\

@@ -65,6 +65,41 @@ fn review_record_then_rerun_suppresses_and_reports_meta() {
 }
 
 #[test]
+fn unknown_suppress_key_warns_once_on_review_and_scan() {
+    // Arrange: a list under a key furet does not read.
+    let dir = git_repo_with_branch_file("a.txt", "a\n");
+    for args in [
+        &["review", "--base", "main", "--no-model"][..],
+        &["review", "--base", "main", "--no-model", "--record"],
+        &["scan", "."],
+    ] {
+        fs::write(dir.join("furet-suppress.toml"), "files = [\"a.txt\"]\n").unwrap();
+        // Act
+        let out = furet(&dir, args);
+        // Assert: one warning, exit code unchanged.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let warning = "unknown top-level key \"files\" in furet-suppress.toml; ignored";
+        assert_eq!(stderr.matches(warning).count(), 1, "{args:?}: {stderr}");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn known_suppress_keys_do_not_warn() {
+    // Arrange
+    let dir = git_repo_with_branch_file("a.txt", "a\n");
+    let entry = "[[findings]]\nfingerprint = \"0123456789abcdef\"\n";
+    fs::write(dir.join("furet-suppress.toml"), entry).unwrap();
+    // Act
+    let out = furet(&dir, &["review", "--base", "main", "--no-model"]);
+    // Assert
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("unknown"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn review_corrupt_suppress_file_fails_loudly_with_exit_two() {
     // Arrange: repo with a corrupt furet-suppress.toml.
     let dir = git_repo_with_branch_secret();
