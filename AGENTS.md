@@ -2,9 +2,9 @@
 
 ## Project overview
 
-furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib + a `main.rs`/`review.rs` bin): Layer 0 runs keyless deterministic rules (families `hygiene/`, `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI) with typed keep/drop/escalate verdicts from a `furet.toml` policy table, degrading to Layer 0 only without keys.
+furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, single crate `furet-cli` with a lib and a flat bin): Layer 0 runs keyless deterministic rules (families `hygiene/`, `wf/`, `sec/`, `parse/`, `num/`) over git diffs and file trees, emitting text/JSON/SARIF reports with exit-code gating; Layer 1 optionally adds one Clef 2 decision-model call (Cloudflare Workers AI); its answers are advisory and never gate, while config-driven `[risk]` rules in `furet.toml` route the verdict; the run degrades to Layer 0 only without keys.
 
-`src/rules/` holds the rule registry and fixture-gated implementations; `src/diff/` the git diff targeting, `src/decision/` the Clef client, `src/policy/` the policy table and gate (directories since the module split). The full crate tree is in `docs/SPEC.md` §6 (Architecture); the design spec is `docs/SPEC.md` (§14 tracks deferred work; the spec header's "Naming (resolved)" line records naming decisions).
+`src/rules/` holds the rule registry and fixture-gated implementations; `src/diff/` the git diff targeting, `src/decision/` the Clef client, `src/policy/` the policy table and gate. The full crate tree is in `docs/SPEC.md` §6 (Architecture); the design spec is `docs/SPEC.md` (§14 tracks deferred work; the spec header's "Naming (resolved)" line records naming decisions).
 
 ## Stack & Commands
 
