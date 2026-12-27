@@ -8,4 +8,4 @@ jobs:
     steps:
       - run: gh pr view 1 # then gh pr merge 1
       - run: |
-          gh pr checks 1 # gh api comes later
+          gh pr checks 1 # gh pr merge comes later

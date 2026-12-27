@@ -1,0 +1,12 @@
+name: api-read-scope
+on: push
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh api repos/x/y/releases
+      - run: |
+          gh api repos/x/y/actions/runs
+      - run: gh pr list && gh api repos/x/y/pulls
