@@ -86,6 +86,7 @@ const BPS_MAX: i64 = 10_000;
 const PERCENT_MAX: i64 = 100;
 /// Plausibility band for literals near wei/decimals context: values at or
 /// below LOW are wei-floor scale, values at or above HIGH are absurdly large.
+/// The finding message states both limits; keep them in step.
 const BAND_LOW: u128 = 100_000_000;
 const BAND_HIGH: u128 = 1_000_000_000_000_000_000_000_000;
 
@@ -209,11 +210,9 @@ impl Rule for ConstantOrderOfMagnitude {
                 ));
                 continue;
             }
-            let near_context = has_context
-                .iter()
-                .skip(i.saturating_sub(MAGNITUDE_WINDOW))
-                .take(2 * MAGNITUDE_WINDOW + 1)
-                .any(|&c| c);
+            let window_end = has_context.len().min(i + MAGNITUDE_WINDOW + 1);
+            let near_context =
+                has_context[i.saturating_sub(MAGNITUDE_WINDOW)..window_end].contains(&true);
             if !near_context {
                 continue;
             }
@@ -238,7 +237,7 @@ impl Rule for ConstantOrderOfMagnitude {
                     findings.push(self.meta().finding(path,
                         (i + 1) as u32,
                         format!(
-                            "integer literal {value} near a wei/decimals context falls outside the plausible band (10^8 to 10^21); advisory only — verify the order of magnitude"
+                            "integer literal {value} near a wei/decimals context falls outside the plausible band (10^8 to 10^24, exclusive); advisory only — verify the order of magnitude"
                         ),
                     ));
                 }
@@ -270,6 +269,46 @@ mod tests {
         let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn magnitude_message_states_the_applied_band() {
+        // Arrange: 10^22 is inside the band, 10^24 is its excluded end.
+        let content = format!(
+            "uint8 public decimals = 18;\nuint256 a = 1{};\nuint256 b = 1{};\n",
+            "0".repeat(22),
+            "0".repeat(24)
+        );
+        // Act
+        let findings = ConstantOrderOfMagnitude.check("a.sol", &content, &Policy::default());
+        // Assert: only 10^24 fires, and the message names that limit.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 3);
+        let msg = &findings[0].message;
+        assert!(msg.contains("(10^8 to 10^24, exclusive)"), "message: {msg}");
+    }
+
+    #[test]
+    fn context_window_is_three_lines_each_way() {
+        // Arrange: a literal with its context `gap` lines below or above, at
+        // the top of the file and further down.
+        let literal = format!("uint256 public gasFloor = 5{};\n", "0".repeat(6));
+        let context = "uint8 public decimals = 18;\n";
+        for lead in [0, 1, 10] {
+            for (gap, expected) in [(3, 1), (4, 0)] {
+                let (lead, between) = ("\n".repeat(lead), "\n".repeat(gap - 1));
+                for content in [
+                    format!("{lead}{literal}{between}{context}"),
+                    format!("{lead}{context}{between}{literal}"),
+                ] {
+                    // Act
+                    let findings =
+                        ConstantOrderOfMagnitude.check("a.sol", &content, &Policy::default());
+                    // Assert
+                    assert_eq!(findings.len(), expected, "gap {gap}: {content:?}");
+                }
+            }
+        }
     }
 
     #[test]

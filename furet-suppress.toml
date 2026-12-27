@@ -4,19 +4,19 @@
 # moved finding no longer matches, so re-record to refresh
 # entries after upgrades or line shifts.
 [[findings]]
-fingerprint = "2d38f2467ff45887"
-
-[[findings]]
 fingerprint = "432fd8059742436e"
 
 [[findings]]
-fingerprint = "45a5bf754fa1cee9"
+fingerprint = "59ddeb5af5323e36"
 
 [[findings]]
 fingerprint = "a0fa483f5bbf554e"
 
 [[findings]]
 fingerprint = "d50eef64494e1f02"
+
+[[findings]]
+fingerprint = "dd2e492573f1c16c"
 
 [[findings]]
 fingerprint = "f3bbad90cda98b9b"
