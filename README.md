@@ -89,7 +89,7 @@ The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-refere
 - **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (both required for Layer 1): a missing key, `--no-model`, or a failed/timed-out call (10 s, no retries) degrades the run to Layer 0 only, keeping every finding; the token is never logged. Layer 1 sends redacted added lines, but redaction is best-effort, not a privacy boundary — pass `--no-model` for sensitive repos.
 - **`furet.toml`** (optional): policy table, first found wins (`--policy` > repo-root > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)); live examples at [furet.sh/policy](https://furet.sh/policy).
 - **`[environments]` in `furet.toml`** (optional): protected-environment inventory for `wf/env-mismatch`; see SPEC §10.
-- **`furet-suppress.toml`** (optional): accepted findings filtered by `review`; `--record` adds the run's findings; secrets are never suppressible (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
+- **`furet-suppress.toml`** (optional): accepted findings filtered by `review` and `scan`; `--record` adds the run's findings; secrets are never suppressible; a corrupt file fails both commands with exit 2 (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
 - **Run log** (always on, best-effort): every `review` run appends one JSONL row to the XDG state dir; field list in SPEC §10.1.
 
 ## Run in CI

@@ -7,6 +7,7 @@ use crate::findings::{Finding, Severity};
 use crate::policy::Policy;
 use crate::report::{OutputFormat, Report, print_stdout};
 use crate::rules::registry;
+use crate::suppress;
 use anyhow::Context;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,18 +26,35 @@ pub struct ScanOptions {
     /// Repo root whose `furet-suppress.toml` is checked for stale entries;
     /// set only for a whole-tree scan (repo root, no `--exclude`).
     pub suppress_root: Option<PathBuf>,
+    /// Repo root whose `furet-suppress.toml` acceptances are honored
+    /// (accepted findings are filtered and never fail the gate); set for
+    /// any in-repo scan, including partial-tree (`--exclude`) scans.
+    pub repo_root: Option<PathBuf>,
 }
 
 /// Run the scan and return the exit code (0 clean, 1 findings at/above
 /// `fail_on`; errors propagate as usage/env errors).
 pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
     let findings = scan_tree(&opts.root, &opts.excludes, policy)?;
-    // Issue #156: only a whole-tree scan sees every finding, so only it can
-    // tell which acceptances are stale. Report only; never filter or gate.
-    if let Some(root) = &opts.suppress_root {
-        match crate::suppress::load(root) {
-            Ok(Some(list)) => {
-                let stale = crate::suppress::stale_entries(&findings, &list);
+    // Honor acceptances from furet-suppress.toml (issue #268): a corrupt
+    // file fails closed, matching `review`. Stale entries (issue #156)
+    // are computed on the unfiltered findings, before any suppression is
+    // applied, and only for a whole-tree scan.
+    let suppressions = match opts.repo_root.as_deref() {
+        Some(root) => suppress::load(root)?,
+        None => None,
+    };
+    let (findings, suppressed) = match &suppressions {
+        Some(list) => {
+            let ignored = suppress::ignored_count(&findings, list);
+            if ignored > 0 {
+                eprintln!(
+                    "ignored {ignored} suppression(s) in furet-suppress.toml for {}: secrets cannot be suppressed; remove the secret and rotate it",
+                    suppress::SECRET_RULE
+                );
+            }
+            if opts.suppress_root.is_some() {
+                let stale = suppress::stale_entries(&findings, list);
                 if !stale.is_empty() {
                     eprintln!(
                         "{} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them",
@@ -44,9 +62,12 @@ pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
                     );
                 }
             }
-            Ok(None) => {}
-            Err(e) => eprintln!("warning: {e}"),
+            suppress::apply(findings, list)
         }
+        None => (findings, 0),
+    };
+    if suppressed > 0 {
+        eprintln!("{suppressed} finding(s) suppressed (furet-suppress.toml)");
     }
     let fail_on = opts.fail_on.unwrap_or(policy.fail_on);
     let report = Report::new(findings);

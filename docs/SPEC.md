@@ -249,7 +249,7 @@ Zero configuration for the default experience. Optional files:
   ```
 
   It is read from the same file as the policy table (`--policy` or repo-root `furet.toml`). Missing or empty `[environments]` is a no-op; a wrong type or unknown key is a policy error (exit 2). This table replaces the former standalone `.furet/environments.toml` (breaking change in 0.4.2).
-- **`furet-suppress.toml`** (accepted findings for `review`): list of fingerprints with optional reasons:
+- **`furet-suppress.toml`** (accepted findings for `review` and `scan`): list of fingerprints with optional reasons:
 
   ```toml
   [[findings]]
@@ -257,7 +257,7 @@ Zero configuration for the default experience. Optional files:
   reason = "accepted by owner"
   ```
 
-  A fingerprint is a 16-hex-char FNV-1a hash over rule id, file path, line number, and a normalized message (whitespace collapsed), stable across runs and platforms. A finding that moves lines no longer matches its acceptance (fail closed: it resurfaces); stale entries (matching no current finding) are reported by `furet scan` over the repository root without `--exclude`, never by `review` — re-record or remove them. A missing file is a transparent no-op; a corrupt file fails `review` with exit 2 and makes a whole-tree `scan` warn. `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record after upgrades or line shifts. As of the oversize-file fingerprint fix (issue #265), stored `hygiene/oversize-file` acceptances recorded before this change no longer match (their fingerprints embedded the volatile line count): re-record them once after upgrading. Suppressed findings never fail the gate, never reach the Layer 1 call, and are counted in the stderr footer, the top-level JSON `suppressed` field, and the SARIF run property `suppressed` — never silently dropped. `sec/hardcoded-secret` findings are never suppressible: the redacted message keeps only the first 4 characters and the length, so a fingerprint cannot tell two same-shape keys apart; remove and rotate the secret instead. Test, fixture, and eval-data (`lots/`) paths are already exempt from the rule.
+  A fingerprint is a 16-hex-char FNV-1a hash over rule id, file path, line number, and a normalized message (whitespace collapsed), stable across runs and platforms. A finding that moves lines no longer matches its acceptance (fail closed: it resurfaces); stale entries (matching no current finding) are reported by `furet scan` over the repository root without `--exclude`, never by `review` — re-record or remove them. A missing file is a transparent no-op; a corrupt file fails both `review` and `scan` with exit 2. Both `review` and `scan` honor acceptances: accepted findings are filtered out, never fail the gate, and are counted in the stderr footer (`scan`'s JSON/SARIF output shows the filtered findings). `review --record` merges the run's findings into the file, sorted by fingerprint and deduplicated, preserving existing reasons; re-record after upgrades or line shifts. As of the oversize-file fingerprint fix (issue #265), stored `hygiene/oversize-file` acceptances recorded before this change no longer match (their fingerprints embedded the volatile line count): re-record them once after upgrading. Suppressed findings never fail the gate, never reach the Layer 1 call, and are counted in the stderr footer, the top-level JSON `suppressed` field, and the SARIF run property `suppressed` — never silently dropped. `sec/hardcoded-secret` findings are never suppressible: the redacted message keeps only the first 4 characters and the length, so a fingerprint cannot tell two same-shape keys apart; remove and rotate the secret instead. Test, fixture, and eval-data (`lots/`) paths are already exempt from the rule.
 
 Environment: `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (Layer 1 only). No `[ai]` section, no provider, no model, no prompt paths, no timeouts.
 
@@ -281,8 +281,8 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 ## 11. Integration
 
 - **Pre-commit:** `furet review --staged --fail-on issue`
-- **Pre-push:** the org `ci-local.sh` hook (clouatre-labs/dotfiles githooks/pre-push) runs `furet scan --fail-on issue .` when the caller stub sets `furet: true`, the same command as the golden CI job.
-- **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed. On untrusted PR heads pass `--no-suppress` and an explicit `--fail-on`: `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings or loosen the policy; protect both files with CODEOWNERS.
+- **Pre-push:** the org `ci-local.sh` hook (clouatre-labs/dotfiles githooks/pre-push) runs `furet scan --fail-on issue .` when the caller stub sets `furet: true`, the same command as the golden CI job; the scan honors `furet-suppress.toml` acceptances and fails closed (exit 2) on a corrupt suppress file.
+- **CI:** `furet review --fail-on warning`, or `furet scan --output sarif .` for Code Scanning. No `GITHUB_TOKEN` needed. On untrusted PR heads pass `--no-suppress` and an explicit `--fail-on`: `furet-suppress.toml` and `furet.toml` are read from the PR head, so a PR could suppress its own findings (both `review` and `scan` honor acceptances) or loosen the policy; protect both files with CODEOWNERS.
 - **GitHub Action:** none (ADR-6; the composite `action.yml` was removed in #166). Install the binary with a plain CI step (README "Run in CI"): a checksum-pinned `curl` download from the GitHub Release, Homebrew (`clouatre-labs/tap/furet`), or `cargo install furet-cli` (compiles from source). `cargo binstall` works since 0.4.4 via the pinned `[package.metadata.binstall]` `pkg-url`, but does not verify our `.sha256` sidecars, so it is fine for interactive convenience only; `taiki-e/install-action` falls back to binstall without its own checksum check and is not recommended for CI gates.
 
 ## 12. Security, privacy, supply chain
@@ -290,7 +290,7 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 - Layer 0 is local-only by construction: no network code in `rules/`, `diff/`, or `report.rs`; enforced by the offline test suite.
 - Layer 1 sends the diff to Cloudflare Workers AI under zero data retention. The report header states which layer saw what.
 - Secret redaction on diff assembly, byte caps before any send. Redaction is best-effort (Layer 0 patterns plus PEM private-key blocks), not a privacy boundary: secrets the patterns miss (JSON-embedded, unquoted YAML, `.env` values) pass verbatim; use `--no-model` for sensitive repos.
-- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories licenses` in CI (deny.toml), self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI.
+- Supply chain: Apache-2.0, REUSE/SPDX headers, signed commits/tags, `cargo deny check advisories licenses` in CI (deny.toml), self-scan (`furet scan --fail-on issue --exclude fixtures .`) in CI, honoring `furet-suppress.toml` acceptances.
 
 ## 13. Evaluation and quality gates
 

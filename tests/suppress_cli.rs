@@ -120,6 +120,114 @@ fn review_line_drift_invalidates_suppression_without_stale_warning() {
 const STALE_ENTRY: &str = "[[findings]]\nfingerprint = \"0123456789abcdef\"\n";
 
 #[test]
+fn scan_honors_acceptance_and_passes_fail_on_issue() {
+    // Arrange: record the workflow finding, then scan the whole repo.
+    let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
+    assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
+    // Act: whole-tree scan gated on issue severity.
+    let out = bin()
+        .args(["scan", "--fail-on", "issue", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan");
+    // Assert: the accepted finding no longer fails the gate; footer on stderr.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("1 finding(s) suppressed (furet-suppress.toml)"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_partial_tree_honors_acceptance_without_stale_check() {
+    // Arrange: repo with one recorded (accepted) finding; scan with --exclude.
+    let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
+    assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
+    // Act: partial-tree scan gated on issue severity.
+    let out = bin()
+        .args(["scan", "--exclude", "fixtures", "--fail-on", "issue", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan --exclude");
+    // Assert: gate passes and no stale check runs.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("1 finding(s) suppressed (furet-suppress.toml)"),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_corrupt_suppress_file_fails_loudly_with_exit_two() {
+    // Arrange: repo with a corrupt furet-suppress.toml.
+    let dir = git_repo_with_branch_secret();
+    fs::write(dir.join("furet-suppress.toml"), "not [ valid toml").unwrap();
+    // Act: scan normally.
+    let out = bin()
+        .args(["scan", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan");
+    // Assert: fail closed, matching review's contract.
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("corrupt suppress file"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_reports_stale_entry_alongside_accepted_finding_and_passes_gate() {
+    // Arrange: record the workflow finding, then append one stale entry
+    // matching no finding.
+    let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
+    assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
+    let mut file =
+        String::from_utf8_lossy(&fs::read(dir.join("furet-suppress.toml")).unwrap()).to_string();
+    file.push('\n');
+    file.push_str(STALE_ENTRY);
+    fs::write(dir.join("furet-suppress.toml"), file).unwrap();
+    // Act: whole-tree scan gated on issue severity.
+    let out = bin()
+        .args(["scan", "--fail-on", "issue", "."])
+        .current_dir(&dir)
+        .output()
+        .expect("run furet scan");
+    // Assert: stale warning still reported (computed on unfiltered
+    // findings); gate passes.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("1 stale suppression(s) in furet-suppress.toml"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("1 finding(s) suppressed (furet-suppress.toml)"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn scan_whole_tree_reports_stale_suppression_without_changing_exit_code() {
     // Arrange: baseline exit code without a suppress file, then add one
     // entry matching no finding.
