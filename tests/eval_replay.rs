@@ -6,157 +6,27 @@
 //! the verdict gate, asserting the expected verdict and post-gate findings.
 //!
 //! Envelopes are pinned to a wording version (`decision::WORDING_VERSION`);
-//! a mismatch fails with a message instructing re-recording, so threshold
-//! tuning never replays answers to a different question wording.
+//! a mismatch fails with a message instructing re-recording, so answers to a
+//! different question wording are never replayed.
 //!
 //! The policy is constructed explicitly (`Policy::default()`), never via
 //! `policy::load`, so a local `furet.toml` cannot skew replay outcomes.
 
+#[path = "common/eval.rs"]
+mod eval;
+
+use eval::{
+    Envelope, Record, build_finding, changed_files, envelopes, risk_area_from_str,
+    severity_from_str,
+};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use furet_cli::decision;
 use furet_cli::diff::{ChangedFile, Hunk};
-use furet_cli::findings::{Confidence, Finding, Origin, Severity};
+use furet_cli::findings::Finding;
 use furet_cli::policy::{Policy, Verdict};
-
-/// Test-private envelope DTO: mirrors `fixtures/eval/*.json` only. The
-/// public finding types stay Serialize-only by design.
-#[derive(Debug, serde::Deserialize)]
-struct Envelope {
-    name: String,
-    wording_version: u32,
-    #[serde(default = "default_risk_area")]
-    risk_area: String,
-    #[serde(default)]
-    diff_state: Option<DiffState>,
-    findings: Vec<FindingDto>,
-    answers: serde_json::Value,
-    expected: Expected,
-}
-
-fn default_risk_area() -> String {
-    "none".to_string()
-}
-
-/// Test-private diff-state DTO (AC1): carries the recorded diff shape the
-/// decision layer would have seen live, deserialized into `ChangedFile`.
-#[derive(Debug, serde::Deserialize)]
-struct DiffState {
-    files: Vec<DiffFileDto>,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct DiffFileDto {
-    path: String,
-    added: usize,
-    removed: usize,
-    hunks: Vec<String>,
-    #[serde(default)]
-    added_lines: Vec<String>,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct FindingDto {
-    rule_id: String,
-    severity: String,
-    confidence: String,
-    file: String,
-    line: u32,
-    message: String,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct Expected {
-    verdict: Option<String>,
-    post_gate: Option<Vec<PostGate>>,
-    error: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct PostGate {
-    rule_id: String,
-    severity: String,
-}
-
-fn severity_from_str(s: &str) -> Severity {
-    match s {
-        "info" => Severity::Info,
-        "suggestion" => Severity::Suggestion,
-        "warning" => Severity::Warning,
-        "issue" => Severity::Issue,
-        other => panic!("unknown severity in fixture: {other:?}"),
-    }
-}
-
-fn confidence_from_str(s: &str) -> Confidence {
-    match s {
-        "certain" => Confidence::Certain,
-        "high" => Confidence::High,
-        "medium" => Confidence::Medium,
-        other => panic!("unknown confidence in fixture: {other:?}"),
-    }
-}
-
-/// Test-local risk-area parsing: mirrors the `RiskArea` variants in
-/// `src/decision/classify.rs`. Deliberately not a public `FromStr` —
-/// the production path classifies deterministically from the diff.
-fn risk_area_from_str(s: &str) -> decision::RiskArea {
-    match s {
-        "none" => decision::RiskArea::None,
-        "money" => decision::RiskArea::Money,
-        "auth" => decision::RiskArea::Auth,
-        "ci" => decision::RiskArea::Ci,
-        "data" => decision::RiskArea::Data,
-        other => panic!("unknown risk_area in fixture: {other:?}"),
-    }
-}
-
-/// Build a Layer 0 `Finding` from the DTO. Remediation/authority are
-/// synthetic filler: the decision gate routes on severity and rule id only.
-fn build_finding(dto: &FindingDto) -> Finding {
-    Finding {
-        rule_id: dto.rule_id.clone(),
-        severity: severity_from_str(&dto.severity),
-        confidence: confidence_from_str(&dto.confidence),
-        file: dto.file.clone(),
-        line: dto.line,
-        message: dto.message.clone(),
-        remediation: "see the rule documentation".into(),
-        authority: "https://example.invalid/spec".into(),
-        origin: Origin::Rule,
-    }
-}
-
-/// Deserialize the envelope's `diff_state` into `ChangedFile`s (one hunk
-/// per file, as recorded).
-fn changed_files(state: &DiffState) -> Vec<ChangedFile> {
-    state
-        .files
-        .iter()
-        .map(|f| ChangedFile {
-            path: f.path.clone(),
-            hunks: vec![Hunk {
-                header: f.hunks.first().cloned().unwrap_or_default(),
-                added: f.added,
-                removed: f.removed,
-                added_lines: f.added_lines.clone(),
-                removed_lines: Vec::new(),
-            }],
-        })
-        .collect()
-}
-
-fn envelopes(root: &Path) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = fs::read_dir(root)
-        .expect("read fixtures/eval")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .collect();
-    paths.sort();
-    paths
-}
+use serde_json::json;
 
 #[test]
 fn every_eval_envelope_replays_to_expected_verdict() {
@@ -306,6 +176,43 @@ fn corpus_covers_count_mismatch_and_malformed_finding() {
     }
     let state = env.diff_state.expect("count-mismatch carries diff_state");
     assert_eq!(state.files.len(), 2);
+}
+
+/// The live replay's drift signal: a changed or missing per-finding choice
+/// is drift, a moved `needs_human` probability is not.
+#[test]
+fn drift_record_reports_a_changed_choice() {
+    // Arrange
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/eval");
+    let raw = fs::read_to_string(root.join("count-mismatch.json")).unwrap();
+    let env: Envelope = serde_json::from_str(&raw).unwrap();
+    let recorded = "hygiene/oversize-file:keep,pay/idempotency-key:keep";
+    let cases = [
+        (json!(["keep", "keep"]), recorded, false),
+        (
+            json!(["keep", "escalate"]),
+            "hygiene/oversize-file:keep,pay/idempotency-key:escalate",
+            true,
+        ),
+        (
+            json!(["keep"]),
+            "hygiene/oversize-file:keep,pay/idempotency-key:missing",
+            true,
+        ),
+    ];
+    for (live, choices, drifted) in cases {
+        let mut answers = json!({"needs_human": {"type": "noul", "noul": 0.0}});
+        for (i, choice) in live.as_array().unwrap().iter().enumerate() {
+            answers[format!("finding_{i}")] = json!({"type": "choice", "choice": choice});
+        }
+        let answers = decision::parse_answers(&answers).unwrap();
+        // Act
+        let record = Record::new(&env, &answers);
+        // Assert
+        assert_eq!(record.choices, choices);
+        assert_eq!(record.choices_expected, recorded);
+        assert_eq!(record.drifted(), drifted, "live answers {live}");
+    }
 }
 
 /// Diff-state fidelity for the live leg: `build_state` must mark

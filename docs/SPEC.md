@@ -174,7 +174,7 @@ auth  = { verdict = "request_changes", min_severity = "warning" }
 
 The policy table is the only behavior-tuning surface: data, not prompt text, diffed in PRs like code, exercised by the eval suite. No prompt overrides, no model tier settings.
 
-Calibration loop (SPEC §15): record answer envelopes over the synthetic corpus in `fixtures/eval/` (stamped with `decision::WORDING_VERSION`, mirrored as `context.wording_version` in `state`) and tune `[gate]` thresholds from the results. The weekly Clef-2 live replay (`.github/workflows/eval-drift.yml`) pins `Policy::default()` (never `policy::load`) and fails on a wording-version mismatch so threshold changes never silently reuse answers to reworded questions. Envelopes with `expected.error` set are offline-only (they exercise the malformed-call degrade path the live endpoint cannot reproduce) and are skipped before any HTTP call, so they produce no record and never pollute the drift signature. Each drift record carries the verdict pair (`verdict` / `expected`) and the post-gate finding pair (`post_gate` / `post_gate_expected`, comma-joined `rule_id:severity` strings), and drift is any mismatch in either pair.
+Decision eval (SPEC §15): `fixtures/eval/` holds answer envelopes recorded over a synthetic corpus, stamped with `decision::WORDING_VERSION` (mirrored as `context.wording_version` in `state`). They are the baseline for the two replays below; the answers are advisory, so no policy key is tuned from them. The offline replay (`tests/eval_replay.rs`) pins `Policy::default()` (never `policy::load`) and checks the verdict and post-gate findings, which never depend on the model. The weekly Clef-2 live replay (`.github/workflows/eval-drift.yml`) checks the model itself. Both fail on a wording-version mismatch so answers to reworded questions are never silently reused. Envelopes with `expected.error` set are offline-only (they exercise the malformed-call degrade path the live endpoint cannot reproduce) and are skipped before any HTTP call, so they produce no record and never pollute the drift signature. Each drift record carries the live and recorded per-finding choices (`choices` / `choices_expected`, comma-joined `rule_id:choice` strings, where the choice is `keep`, `drop`, `escalate`, or `missing` for an unanswered finding), and drift is any mismatch between the two. The `needs_human` probability is not compared.
 
 ### 8.4 Degradation
 
@@ -296,7 +296,7 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 
 1. **Fixture corpus** (`fixtures/`): minimal files/diffs with expected findings, seeded with the aptu missed blockers + 10+ negative fixtures (near-misses included).
 2. **Layer 0 gate (CI, keyless):** every fixture assertion must pass on every PR touching `src/`, `tests/`, or `fixtures/`. This replaces the deleted verification pass.
-3. **Decision layer eval (keyed, weekly):** the Clef-2 live replay over `fixtures/eval/` (§8.3) tracks verdict and post-gate drift and files a deduped tracking issue per drift signature.
+3. **Decision layer eval (keyed, weekly):** the Clef-2 live replay over `fixtures/eval/` (§8.3) tracks drift in the per-finding `keep`/`drop`/`escalate` choices and files a deduped tracking issue per drift signature (the drifted cases and their choices).
 4. **Latency budget:** Layer 0 under 500 ms on a 1k-line diff; end-to-end under 10 s with the decision call.
 
 ## 14. Milestones
@@ -312,7 +312,7 @@ Every `review` run appends one JSONL row to `${XDG_STATE_HOME:-$HOME/.local/stat
 
 | Risk | Mitigation |
 |---|---|
-| Clef 2 quality may shift | Layer 0 carries the product; decision eval tracks drift; thresholds tune without code. Calibration loop: record (`fixtures/eval/`, stamped with `decision::WORDING_VERSION`) → tune `[gate]` thresholds in `furet.toml` (the weekly live replay pins `Policy::default()` and checks the wording stamp) |
+| Clef 2 quality may shift | Layer 0 carries the product; the model's answers are advisory and never gate; decision eval tracks drift in the per-finding choices against the answers recorded in `fixtures/eval/` (stamped with `decision::WORDING_VERSION`, which both replays check) |
 | Rules produce noise | Anti-fixture per rule; the gate threshold (`--fail-on`, `[gate] fail_on`, default `issue`) changes without a release; `furet-suppress.toml` records accepted findings |
 | Numeric rules drift into flaky heuristics | Only narrow, high-precision rules; plausible false positives are `suggestion`, never a gate |
 | furet name collisions | Resolved: crate `furet-cli` (published), Homebrew formula name free, binary `furet` |
@@ -337,7 +337,7 @@ Short-form ADRs (Nygard), each depending only on earlier ones. "Audit root cause
 
 **Context.** aptu tuned gate behavior in prompt prose, biasing toward empty findings (audit root cause 3).
 **Decision.** All tuning lives in a versioned `furet.toml`, diffed in PRs like code. No prompt overrides.
-**Consequences.** Gate behavior is exercised by the recorded calibration corpus in `fixtures/eval/` (offline via the replay tests, live via the weekly Clef-2 replay) and reversible without a release.
+**Consequences.** Gate behavior is exercised by the recorded calibration corpus in `fixtures/eval/` (offline via the replay tests; the weekly Clef-2 replay checks the model's choices) and reversible without a release.
 
 ### ADR-4 — Regex rules, fixture-gated; tree-sitter deferred (accepted)
 
