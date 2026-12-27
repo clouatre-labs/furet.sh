@@ -29,10 +29,41 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
 static INT_LITERAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(\d[\d_]*)\b").expect("valid regex"));
 
+/// Split an identifier into lowercase whole words, treating `_` as a
+/// separator and splitting before uppercase characters (camelCase).
+fn split_words(identifier: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut start = 0usize;
+    for (i, ch) in identifier.char_indices() {
+        if ch == '_' {
+            if start < i {
+                words.push(&identifier[start..i]);
+            }
+            start = i + 1;
+        } else if ch.is_uppercase()
+            && i > 0
+            && identifier[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_lowercase())
+        {
+            words.push(&identifier[start..i]);
+            start = i;
+        }
+    }
+    if start < identifier.len() {
+        words.push(&identifier[start..]);
+    }
+    words.into_iter().map(|w| w.to_ascii_lowercase()).collect()
+}
+
 /// Identifiers hinting at a percentage context (basis points, percent, rate).
+/// Whole-word match so substrings inside unrelated identifiers (e.g. `rate`
+/// inside `lastGenerated`) do not fire (issue #262).
 fn is_percent_context(identifier: &str) -> bool {
-    let id = identifier.to_lowercase();
-    id.contains("bps") || id.contains("percent") || id.contains("pct") || id.contains("rate")
+    split_words(identifier)
+        .iter()
+        .any(|w| matches!(&**w, "bps" | "percent" | "pct" | "rate"))
 }
 
 /// Identifiers hinting at wei/decimals/token-supply contexts.
@@ -270,6 +301,23 @@ mod tests {
         let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
         // Assert
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn rate_substring_of_unrelated_identifiers_does_not_match() {
+        // Arrange: identifiers where `rate` only appears as a substring.
+        // Act / Assert: whole-word compare must reject each.
+        assert!(!is_percent_context("iterate"));
+        assert!(!is_percent_context("lastGenerated"));
+        assert!(!is_percent_context("ITERATE"));
+    }
+
+    #[test]
+    fn camel_case_rate_words_still_match() {
+        // Arrange: camelCase identifiers whose whole words include `rate`.
+        // Act / Assert: split before uppercase keeps both matching.
+        assert!(is_percent_context("rateLimit"));
+        assert!(is_percent_context("firingRate"));
     }
 
     #[test]
