@@ -96,20 +96,12 @@ pub fn load(repo_root: &Path) -> anyhow::Result<Option<Vec<SuppressedFinding>>> 
     Ok(Some(parsed.findings))
 }
 
-/// Merge `findings` into `path` (repo-root `furet-suppress.toml`),
+/// Merge `findings` into the repo root's `furet-suppress.toml`,
 /// sorted by fingerprint and deduplicated. Existing entries and their
 /// reasons are preserved; only new fingerprints are appended. Findings
 /// that are not [`is_suppressible`] are never written.
-pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
-    let mut entries: Vec<SuppressedFinding> = if path.is_file() {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("suppress file not readable: {}: {e}", path.display()))?;
-        let parsed: SuppressFile = toml::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("corrupt suppress file {}: {e}", path.display()))?;
-        parsed.findings
-    } else {
-        Vec::new()
-    };
+pub fn merge_and_save(repo_root: &Path, findings: &[Finding]) -> anyhow::Result<()> {
+    let mut entries = load(repo_root)?.unwrap_or_default();
     for f in findings.iter().filter(|f| is_suppressible(f)) {
         let fp = fingerprint_finding(f);
         if !entries.iter().any(|e| e.fingerprint == fp) {
@@ -127,7 +119,10 @@ pub fn merge_and_save(path: &Path, findings: &[Finding]) -> anyhow::Result<()> {
                   # file path, line number, and normalized message (FNV-1a); a\n\
                   # moved finding no longer matches, so re-record to refresh\n\
                   # entries after upgrades or line shifts.\n";
-    std::fs::write(path, format!("{header}{body}"))?;
+    std::fs::write(
+        repo_root.join("furet-suppress.toml"),
+        format!("{header}{body}"),
+    )?;
     Ok(())
 }
 
@@ -142,6 +137,38 @@ pub fn apply(findings: Vec<Finding>, suppressions: &[SuppressedFinding]) -> (Vec
         .collect();
     let suppressed = total - kept.len();
     (kept, suppressed)
+}
+
+/// [`apply`] the loaded suppressions, reporting on stderr the entries that
+/// cannot apply to secrets, the stale ones when `whole_tree` findings make
+/// staleness decidable (issue #156), and the suppressed count.
+pub fn apply_with_notices(
+    findings: Vec<Finding>,
+    suppressions: Option<&[SuppressedFinding]>,
+    whole_tree: bool,
+) -> (Vec<Finding>, usize) {
+    let Some(list) = suppressions else {
+        return (findings, 0);
+    };
+    let ignored = ignored_count(&findings, list);
+    if ignored > 0 {
+        eprintln!(
+            "ignored {ignored} suppression(s) in furet-suppress.toml for {SECRET_RULE}: secrets cannot be suppressed; remove the secret and rotate it"
+        );
+    }
+    if whole_tree {
+        let stale = stale_entries(&findings, list).len();
+        if stale > 0 {
+            eprintln!(
+                "{stale} stale suppression(s) in furet-suppress.toml no longer match any finding; re-record or remove them"
+            );
+        }
+    }
+    let (findings, suppressed) = apply(findings, list);
+    if suppressed > 0 {
+        eprintln!("{suppressed} finding(s) suppressed (furet-suppress.toml)");
+    }
+    (findings, suppressed)
 }
 
 /// Count findings that match an entry but are not [`is_suppressible`]:
@@ -255,7 +282,7 @@ mod tests {
         .unwrap();
         let findings = vec![sample(1, "found api key"), sample(2, "found other")];
         // Act
-        merge_and_save(&path, &findings).unwrap();
+        merge_and_save(&dir, &findings).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         // Assert: sorted fingerprints, no duplicate for the known entry, reason kept.
         let parsed: toml::Value = toml::from_str(&text).unwrap();
@@ -305,7 +332,7 @@ mod tests {
         let other = sample(2, "found other");
         let findings = vec![secret(1, "AKIA…[20 chars redacted]"), other.clone()];
         // Act
-        merge_and_save(&path, &findings).unwrap();
+        merge_and_save(&dir, &findings).unwrap();
         // Assert: only the non-secret finding was recorded.
         let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let entries = parsed["findings"].as_array().unwrap();
