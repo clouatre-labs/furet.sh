@@ -4,98 +4,83 @@
   <a href="https://crates.io/crates/furet-cli"><img alt="crates.io" src="https://img.shields.io/crates/v/furet-cli.svg?style=for-the-badge" height="28"></a>
   <a href="LICENSES/Apache-2.0.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge" height="28"></a>
   <a href="https://api.reuse.software/info/github.com/clouatre-labs/furet.sh"><img alt="REUSE" src="https://img.shields.io/reuse/compliance/github.com/clouatre-labs/furet.sh?style=for-the-badge" height="28"></a>
-  <a href="https://slsa.dev"><img alt="SLSA Level 3" src="https://img.shields.io/badge/SLSA-Level%203-green?style=for-the-badge" height="28"></a>
+  <a href="https://slsa.dev"><img alt="SLSA Build Level 2" src="https://img.shields.io/badge/SLSA-Build%20Level%202-green?style=for-the-badge" height="28"></a>
   <a href="https://www.bestpractices.dev/projects/18721"><img alt="OpenSSF Best Practices" src="https://img.shields.io/cii/level/18721?style=for-the-badge" height="28"></a>
-  <a href="https://github.com/clouatre-labs/furet.sh/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/clouatre-labs/furet.sh/actions/workflows/ci.yml/badge.svg?style=for-the-badge" height="28"></a>
 </p>
 
-**Local-first deterministic code review, as a CLI.** Layer 0 runs keyless, deterministic rules over git diffs and file trees (exit-code and SARIF friendly); Layer 1 adds one optional decision-model call on top of those findings.
+**Local-first deterministic code review, as a CLI.** Layer 0 runs keyless rules over git diffs and file trees, with exit codes and SARIF for CI. Layer 1 optionally adds one advisory call to [Cloudflare's Clef 2 decision model](https://developers.cloudflare.com/workers-ai/models/clef-2/) on top of those findings; it never changes the findings or the verdict.
 
-Powered by [Cloudflare's Clef decision model](https://developers.cloudflare.com/workers-ai/models/clef/) via Workers AI — the same judge that backs [decisions-judge-mcp](https://github.com/clouatre-labs/decisions-judge-mcp). The full design lives in [docs/SPEC.md](docs/SPEC.md).
+Rules, CLI, and policy docs live at [furet.sh](https://furet.sh); the design lives in [docs/SPEC.md](docs/SPEC.md).
 
 ## Install
 
-From [crates.io](https://crates.io/crates/furet-cli) (requires a stable Rust toolchain):
-
 ```sh
-cargo install furet-cli
+brew install clouatre-labs/tap/furet
+cargo install furet-cli    # from crates.io, needs stable Rust
 ```
 
-Releases are tag-driven from `main`; the release workflow builds prebuilt binaries with SLSA provenance, publishes to crates.io, and updates Homebrew (`brew install clouatre-labs/tap/furet`). The maintainer release flow lives in [CONTRIBUTING.md](CONTRIBUTING.md).
+[GitHub Releases](https://github.com/clouatre-labs/furet.sh/releases) carry prebuilt binaries with SHA-256 sidecars and SLSA build provenance.
 
 ## Quickstart
 
-Build from source:
-
 ```sh
-cargo build --release
+furet review                                   # uncommitted changes, tracked files only
+furet review --base main                       # PR-style main...HEAD diff
+furet scan --output sarif . > furet.sarif      # whole tree, Layer 0 only
+furet rules list                               # registered rules
+furet policy validate                          # effective policy
 ```
 
-See both review scenes act on a seeded fixture (keyless Layer 0; `DEMO_LIVE=1` adds the advisory decision layer):
-
-```sh
-bash scripts/demo.sh
-```
-
-Review the working tree (or `--base main` for a PR-style `main...HEAD` diff; Layer 0 always runs, Layer 1 when keys are set):
-
-```sh
-furet review --base main
-```
-
-Scan a whole tree keylessly and emit SARIF or JSON:
-
-```sh
-furet scan --output sarif . > furet.sarif
-furet scan --output json .
-```
-
-List the registered rules and inspect the effective policy:
-
-```sh
-furet rules list
-furet policy validate
-```
-
-Exit codes: `0` = clean/approved, `1` = findings at/above `--fail-on` or a `request_changes`/`needs_human` verdict from a config-driven `[risk]` rule (Layer 1 answers are advisory and never gate), `2` = usage or runtime error.
+Exit codes: `0` clean or approved, `1` findings at or above `--fail-on` (default `issue`) or a `request_changes`/`needs_human` verdict from a `[risk]` rule, `2` usage or runtime error.
 
 ## Example
 
-```sh
+```text
 $ furet review --base main
-decision layer: on — diff sent to Cloudflare Workers AI
-issue  wf/missing-permission  .github/workflows/release.yml:24
+decision layer: skipped (no key)
+issue  wf/missing-permission  .github/workflows/release.yml:9
   workflow runs `gh` commands implying write scopes but declares no permissions block granting them; the GITHUB_TOKEN falls back to the default (often too broad) policy
   fix: see the linked authority for the recommended fix
-suggestion  parse/fail-open-cast  src/config.ts:41
+suggestion  parse/fail-open-cast  src/config.ts:2
   parsing failure silently produces a default: this line falls back to an unchecked nullish default cast (the `??` default is not proven safe for this input)
   fix: handle the parse failure explicitly (propagate, reject, or log) instead of silently defaulting
 
 2 finding(s): issue=1, suggestion=1
-Decision: risk_area=ci · needs_human=0.12 → verdict: APPROVE
 ```
 
-`risk_area` (`none`, `money`, `auth`, `ci`, `data`) is classified deterministically from changed paths and added lines. Layer 1 asks `needs_human` (probability) plus one `keep`/`drop`/`escalate` choice per Layer 0 finding; Layer 1 is advisory: its answers are displayed and recorded but never change the findings or the verdict, so the model can never block. Config-driven `[risk]` rules in `furet.toml` (see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)) route the verdict deterministically. The CLI surface and `furet.report/v1` JSON are the public contracts; the Rust library is internal and not a stable API.
+Reproduce it from a clone with `cargo build --release && bash scripts/demo.sh`. With Layer 1 on, the report ends with the model's `needs_human` probability and the verdict.
 
-## Agent Contract
+## Rules
 
-Pass `--output json` on `review` or `scan` for self-contained `furet.report/v1` JSON on stdout: `schema`, `findings`, `summary`; `review` additionally carries the gate fields (`layer`, `risk_area`, `verdict`, `layer1`, and `suppressed` when findings were suppressed).
+Each rule has positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/). The [rule reference](https://furet.sh/rules) documents every rule.
 
-Exit codes: `0` clean/approved, `1` findings at/above `--fail-on` or a `request_changes`/`needs_human` verdict from a `[risk]` rule (Layer 1 answers are advisory and never gate), `2` usage or runtime error. Self-repair loop: apply each finding's `remediation`, re-run until exit `0`.
+- **`hygiene/`**: oversize and generated files
+- **`wf/`**: GitHub Actions permissions, triggers, schedules, and environments
+- **`sec/`**: hardcoded secrets, redacted in output
+- **`parse/`**: fail-open parsing and permissive defaults
+- **`num/`**: out-of-range percentages and suspicious magnitudes
 
-The full machine-consumable contract is [docs/SPEC.md](docs/SPEC.md#9-cli-reference) §9.
+Furet decides whether a diff should block a merge; it complements broader analyzers such as Semgrep, CodeQL, zizmor, and Betterleaks, and leaves some workflow and secret classes to them ([SPEC §7](docs/SPEC.md#7-layer-0--deterministic-findings-engine)). The [recall matrix post](https://clouatre.ca/experiments/furet-eval-recall-matrix/) reports measured recall on a single-machine trap census.
 
 ## Configuration
 
-- **`CLOUDFLARE_API_TOKEN`** / **`CLOUDFLARE_ACCOUNT_ID`** (both required for Layer 1): a missing key, `--no-model`, or a failed/timed-out call (10 s, no retries) degrades the run to Layer 0 only, keeping every finding; the token is never logged. Layer 1 sends redacted added lines, but redaction is best-effort, not a privacy boundary — pass `--no-model` for sensitive repos.
-- **`furet.toml`** (optional): policy table, first found wins (`--policy` > repo-root > built-in defaults; see [docs/SPEC.md](docs/SPEC.md#83-policy-table-furettoml-versioned)); live examples at [furet.sh/policy](https://furet.sh/policy).
-- **`[environments]` in `furet.toml`** (optional): protected-environment inventory for `wf/env-mismatch`; see SPEC §10.
-- **`furet-suppress.toml`** (optional): accepted findings filtered by `review` and `scan`; `--record` adds the run's findings; secrets are never suppressible; a corrupt file fails both commands with exit 2 (see [docs/SPEC.md](docs/SPEC.md#10-configuration)).
-- **Run log** (always on, best-effort): every `review` run appends one JSONL row to the XDG state dir; field list in SPEC §10.1.
+Furet needs no configuration. Optional inputs, detailed in [SPEC §10](docs/SPEC.md#10-configuration):
+
+- **`CLOUDFLARE_API_TOKEN`** and **`CLOUDFLARE_ACCOUNT_ID`** enable Layer 1. A missing key, `--no-model`, or a failed call leaves the Layer 0 result intact.
+- **`furet.toml`** sets the failing severity, `[risk]` verdicts by changed area, and the `[environments]` inventory ([examples](https://furet.sh/policy)).
+- **`furet-suppress.toml`** holds accepted findings; `furet review --record` writes it. Secrets are never suppressible.
+
+Layer 1 sends file paths, hunk headers, findings, and redacted added lines to Cloudflare. Redaction is best-effort, not a privacy boundary: pass `--no-model` for sensitive repos. Each `review` also appends a row without code or file paths to a [local run log](docs/SPEC.md#101-telemetry-run-log).
+
+## Agent Contract
+
+`--output json` on `review` or `scan` prints one self-contained `furet.report/v1` document on stdout ([SPEC §9](docs/SPEC.md#9-cli-reference)). To self-repair, `git add` new files (untracked files are not reviewed), run `furet review --output json`, fix each finding using its `message`, `remediation`, and `authority`, and repeat until exit `0`.
+
+The CLI and `furet.report/v1` are the public contracts; the Rust library is internal.
 
 ## Run in CI
 
-Download a release tarball, verify its `.sha256` sidecar, run `furet review`, and upload the SARIF to Code Scanning: pin `VERSION` to a release and set the `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` secrets as step `env` to enable the decision layer (keyless by default).
+This workflow verifies the release checksum, reviews the pull request without keys, and uploads SARIF to Code Scanning. Set the two Cloudflare secrets as step `env` to add Layer 1.
 
 ```yaml
 name: furet review
@@ -114,7 +99,7 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - name: furet review
         env:
-          VERSION: 0.6.1
+          VERSION: X.Y.Z # a release version, without the leading v
         run: |
           asset="furet-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
           url="https://github.com/clouatre-labs/furet.sh/releases/download"
@@ -130,48 +115,11 @@ jobs:
         with: { sarif_file: furet.sarif }
 ```
 
-`furet review` exits `1` when findings meet the `--fail-on` threshold or a config-driven `[risk]` rule yields a `request_changes`/`needs_human` verdict, which fails the step; the model's answers are advisory and never gate; set `continue-on-error: true` for advisory mode. Because `furet-suppress.toml` and `furet.toml` are read from the PR head, a PR could suppress its own findings: pass `--no-suppress` and an explicit `--fail-on` in CI and protect both files with CODEOWNERS (see [docs/SPEC.md](docs/SPEC.md#11-integration)).
-
-## Rules
-
-Twelve rules across five families, each with positive, negative, and near-miss fixtures in [`fixtures/`](fixtures/):
-
-- **`hygiene/`**: oversize and generated files; `review` flags a text file over 400 lines only when the change creates it or pushes it past the threshold
-- **`wf/`**: GitHub Actions workflow security and hygiene, including removal of permissions blocks in diffs
-- **`sec/`**: secret and token detection, output redacted; test/fixture/eval-data paths (component-exact `tests`, `fixtures`, `lots`) are exempt by design — see [docs/SPEC.md](docs/SPEC.md#10-configuration)
-- **`parse/`**: fail-open parsing and permissive defaults
-- **`num/`**: numeric pitfalls
-
-```sh
-furet rules list    # registry with metadata
-cargo test          # fixture-gate harness validates every rule against its corpus
-```
-
-## Evaluation
-
-Furet complements whole-repo analysis tools rather than replacing them: Semgrep and CodeQL detect code patterns across the entire repository, Gitleaks scans repository history for secrets, and actionlint lints workflow files, while furet decides whether a diff's findings should block a pull request. Workflow and secret finding classes are delegated to specialized external tools (zizmor/actionlint and Betterleaks) rather than restated as Furet rules; see [docs/SPEC.md](docs/SPEC.md) and the delegated-sweep table in [fixtures/README.md](fixtures/README.md).
-
-Measured figures from the evaluation protocol described in the [recall matrix post](https://clouatre.ca/experiments/furet-eval-recall-matrix/):
-
-| Figure | Reading | Scope |
-| --- | --- | --- |
-| Layer-0 whole-run latency | median 14 ms, max 19 ms | furet 0.5.6, 33 runs, recorded 2026-12-25/26 |
-| Decision-layer latency | whole-run median 732 ms with the layer on vs 44 ms skipped (0.5.6 telemetry rows, n=5 vs n=31; 27 of 1,868 all-versions runs engaged the layer) | furet 0.5.6 local telemetry, 2026-12-22 to 26; the Clef call adds roughly 0.7 s |
-| Trap recall | 0/7 on 0.5.4, 7/7 on 0.5.5, parity 7/7 on 0.5.6, zero false fires on 10/10 signal probes | pre-registered trap census, recorded 2026-12-25/26 |
-| Decision drift | frozen-envelope replay reproduced 1/7 envelopes (2026-12-25); repeat lot re-ran each envelope 7 times, 6 of 7 flipped on every repeat, finding-drop stable (2026-12-26) | single machine |
-
-These figures are dated readings from a pre-registered trap census on a single machine, not false positive or false negative rates on labeled real-world diffs; plausible false positives surface as suggestions and never gate.
+Exit `1` fails the step; set `continue-on-error: true` to report only. A pull request can edit its own `furet.toml` and `furet-suppress.toml`, so keep `--no-suppress` and an explicit `--fail-on`, and protect both files with CODEOWNERS ([SPEC §11](docs/SPEC.md#11-integration)).
 
 ## Development
 
-```sh
-cargo build
-cargo test                                              # unit + fixture-gate tests
-cargo clippy --all-targets --profile ci -- -D warnings  # lint gate, as in CI
-cargo fmt --check
-```
-
-Agent guidance lives in [AGENTS.md](AGENTS.md); contribution flow (Conventional Commits, GPG signature, DCO sign-off, REUSE SPDX headers) in [CONTRIBUTING.md](CONTRIBUTING.md). Issue templates, PR template, labels, and squash-only merge settings are inherited from `clouatre-labs/.github`; see [docs/REPO-STANDARDS.md](docs/REPO-STANDARDS.md) for the artifact map and the link to the org-wide baseline.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and the release flow, and [AGENTS.md](AGENTS.md) for agent guidance.
 
 ## License
 

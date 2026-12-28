@@ -35,7 +35,7 @@ enum Command {
     Scan {
         /// Directory to scan; defaults to the current directory.
         path: Option<PathBuf>,
-        /// Lowest severity that fails the run (overrides policy.fail_on).
+        /// Lowest severity that fails the run (overrides [gate] fail_on in furet.toml).
         #[arg(long, value_enum)]
         fail_on: Option<Severity>,
         /// Skip files with a path component equal to PATTERN or a name ending in it (repeatable).

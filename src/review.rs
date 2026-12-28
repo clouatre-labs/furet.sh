@@ -27,7 +27,7 @@ pub(crate) struct ReviewArgs {
     /// Review staged changes instead of the working tree; conflicts with --base and REFERENCE.
     #[arg(long, default_value_t = false, conflicts_with_all = ["base", "reference"])]
     pub(crate) staged: bool,
-    /// Lowest severity that fails the run (overrides policy.fail_on).
+    /// Lowest severity that fails the run (overrides [gate] fail_on in furet.toml).
     #[arg(long, value_enum)]
     pub(crate) fail_on: Option<Severity>,
     /// Output format.
