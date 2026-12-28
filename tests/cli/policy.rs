@@ -39,11 +39,10 @@ fn env_mismatch_repo(file: &str) -> PathBuf {
         "[environments]\nprotected = [\"production\"]\n",
     )
     .unwrap();
-    for wf in [".github/workflows", "sub/.github/workflows"] {
-        fs::create_dir_all(dir.join(wf)).unwrap();
-        let content = "jobs:\n  deploy:\n    environment: staging\n";
-        fs::write(dir.join(wf).join("deploy.yml"), content).unwrap();
-    }
+    let workflows = dir.join(".github/workflows");
+    fs::create_dir_all(&workflows).unwrap();
+    let content = "jobs:\n  deploy:\n    environment: staging\n";
+    fs::write(workflows.join("deploy.yml"), content).unwrap();
     git(&dir, &["add", "-A"]);
     dir
 }
@@ -184,12 +183,12 @@ fn policy_file_supplies_environments_to_review_and_scan() {
     // Arrange: inventory only in other.toml, or only in the repo-root furet.toml.
     let explicit = env_mismatch_repo("other.toml");
     let root = env_mismatch_repo("furet.toml");
-    // Act: `review --policy other.toml`, and `scan sub` (issue #172).
+    // Act: `review --policy other.toml`, and `scan .github` (issues #172, #343).
     let review = furet(
         &explicit,
         &["review", "--staged", "--no-model", "--policy", "other.toml"],
     );
-    let scan = furet(&root, &["scan", "sub"]);
+    let scan = furet(&root, &["scan", ".github"]);
     // Assert: each run takes policy and inventory from the same file.
     for out in [review, scan] {
         let stdout = String::from_utf8_lossy(&out.stdout);

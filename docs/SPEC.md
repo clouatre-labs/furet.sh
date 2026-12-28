@@ -135,7 +135,7 @@ Implemented in `src/findings.rs`: `rule_id`, `severity` (Info | Suggestion | War
 **File walk:**
 
 - `review` only sees paths named by `git diff`, so untracked files are out of its scope.
-- `scan` covers tracked plus untracked-but-not-ignored files: gitignore-aware inside a repository (`git ls-files`), a plain walk outside one, never following symlinks.
+- `scan` covers tracked plus untracked-but-not-ignored files: gitignore-aware inside a repository (`git ls-files`), a plain walk outside one, never following symlinks. Rules, fingerprints, and reports use paths relative to the repository root, so a subdirectory scan agrees with a root scan; outside a repository, paths are relative to the scan path. A submodule or nested repository is its own root, and a scan of its parent does not enter it. `--exclude` matches below the scan path only.
 - It reads each path once, even while a merge conflict lists it once per index stage. It scans every valid UTF-8 file, decodes other text leniently as `review` does, and skips a file as binary when it is not valid UTF-8 and holds a NUL byte.
 
 ### 7.3 Rule contract

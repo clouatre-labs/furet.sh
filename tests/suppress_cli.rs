@@ -196,6 +196,24 @@ fn scan_partial_tree_honors_acceptance_without_stale_check() {
 }
 
 #[test]
+fn scan_of_a_subdirectory_honors_acceptance_without_stale_check() {
+    // Arrange: repo with one recorded (accepted) workflow finding.
+    let dir = git_repo_with_branch_file(PRT_PATH, PRT_WORKFLOW);
+    assert_eq!(review(&dir, &["--record"]).status.code(), Some(1));
+    // Act
+    let out = furet(&dir, &["scan", "--fail-on", "issue", ".github"]);
+    // Assert: the fingerprint matches, as in a root scan (#343).
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert!(
+        stderr.contains("1 finding(s) suppressed (furet-suppress.toml)"),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("stale suppression"), "stderr: {stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn scan_corrupt_suppress_file_fails_loudly_with_exit_two() {
     // Arrange: repo with a corrupt furet-suppress.toml.
     let dir = git_repo_with_branch_secret();

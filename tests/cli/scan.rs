@@ -292,3 +292,40 @@ fn scan_decodes_text_lossily_and_skips_binaries() {
     let _ = fs::remove_dir_all(&repo);
     let _ = fs::remove_dir_all(&plain);
 }
+
+#[test]
+fn scan_of_a_subdirectory_matches_the_root_scan() {
+    // Arrange: a workflow finding, an oversize file, and a secret in an exempt tree.
+    let dir = fresh_git_repo();
+    for sub in [".github/workflows", "pkg/src", "pkg/tests"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(
+        dir.join(".github/workflows/r.yml"),
+        "jobs:\n  r:\n    steps:\n      - run: gh pr merge 1\n",
+    )
+    .unwrap();
+    fs::write(dir.join("pkg/src/big.txt"), "line\n".repeat(450)).unwrap();
+    fs::write(dir.join("pkg/tests/k.py"), SECRET_LINE).unwrap();
+    let files = |args: &[&str]| -> Vec<String> {
+        let out = furet(&dir, &[&["scan", "--output", "json"], args].concat());
+        json(&String::from_utf8_lossy(&out.stdout))["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // Act + Assert: the same files as the root scan, relative to the repo root (#343).
+    assert_eq!(
+        files(&["."]),
+        [".github/workflows/r.yml", "pkg/src/big.txt"]
+    );
+    assert_eq!(files(&[".github"]), [".github/workflows/r.yml"]);
+    assert_eq!(files(&["pkg"]), ["pkg/src/big.txt"]);
+    assert!(files(&["pkg/tests"]).is_empty());
+    // `--exclude` still matches below the scan path only.
+    assert_eq!(files(&["pkg/src", "--exclude", "src"]), ["pkg/src/big.txt"]);
+    assert!(files(&["pkg", "--exclude", "src"]).is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
