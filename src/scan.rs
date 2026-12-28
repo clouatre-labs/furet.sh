@@ -3,6 +3,7 @@
 
 //! `furet scan`: walk a tree, run rules, render a report.
 
+use crate::diff::git_in;
 use crate::findings::{Finding, Severity};
 use crate::policy::Policy;
 use crate::report::{OutputFormat, Report, print_stdout};
@@ -11,7 +12,6 @@ use crate::suppress;
 use anyhow::Context;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Directories never scanned.
 const SKIPPED_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv"];
@@ -135,9 +135,7 @@ fn scan_tree(
 /// to it (issue #102: gitignore-aware scanning). `None` when `root` is
 /// not inside a git repository — the caller falls back to a plain walk.
 fn ls_files(root: &Path) -> Option<Vec<PathBuf>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = git_in(root)
         .arg("-c")
         .arg("core.quotePath=false")
         .args([

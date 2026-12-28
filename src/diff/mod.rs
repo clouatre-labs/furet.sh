@@ -142,14 +142,24 @@ pub fn changed_files(
         .collect())
 }
 
+/// `git -C dir`. With GIT_DIR alone, git takes the directory it runs in for the
+/// repository root; that holds only for the cwd, so elsewhere git discovers
+/// the repository from `dir` (#346).
+pub(crate) fn git_in(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir);
+    if dir != Path::new(".") && std::env::var_os("GIT_WORK_TREE").is_none() {
+        cmd.env_remove("GIT_DIR");
+    }
+    cmd
+}
+
 /// Resolve the root of the repository containing `dir` via `git rev-parse --show-toplevel`
 /// (issue #99). Failure is an environment error (exit 2 via main), never
 /// a gate failure: a review outside a repo or with a broken git must not
 /// be mistaken for a findings verdict.
 pub fn repo_root(dir: &Path) -> anyhow::Result<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let output = git_in(dir)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .context("failed to run git rev-parse; is git installed?")?;
