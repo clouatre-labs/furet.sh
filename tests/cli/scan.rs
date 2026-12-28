@@ -329,3 +329,31 @@ fn scan_of_a_subdirectory_matches_the_root_scan() {
     assert!(files(&["pkg", "--exclude", "src"]).is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn scan_of_a_subdirectory_ignores_an_inherited_git_dir() {
+    // Arrange: a hook may export GIT_DIR, which makes git take the directory
+    // it runs in for the repository root (#348).
+    let dir = fresh_git_repo();
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    fs::write(
+        dir.join(".github/workflows/r.yml"),
+        "jobs:\n  r:\n    steps:\n      - run: gh pr merge 1\n",
+    )
+    .unwrap();
+    git(&dir, &["add", "-A"]);
+    for path in [".github", "."] {
+        // Act
+        let out = bin()
+            .args(["scan", path])
+            .env("GIT_DIR", dir.join(".git"))
+            .current_dir(&dir)
+            .output()
+            .expect("run furet scan");
+        // Assert
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{path}: {stdout}");
+        assert!(stdout.contains(".github/workflows/r.yml"), "{stdout}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
