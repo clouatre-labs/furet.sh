@@ -333,7 +333,7 @@ fn scan_of_a_subdirectory_matches_the_root_scan() {
 #[test]
 fn scan_of_a_subdirectory_ignores_an_inherited_git_dir() {
     // Arrange: a hook may export GIT_DIR, which makes git take the directory
-    // it runs in for the repository root (#346).
+    // it runs in for the repository root (#348).
     let dir = fresh_git_repo();
     fs::create_dir_all(dir.join(".github/workflows")).unwrap();
     fs::write(

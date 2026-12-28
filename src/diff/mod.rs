@@ -144,7 +144,7 @@ pub fn changed_files(
 
 /// `git -C dir`. With GIT_DIR alone, git takes the directory it runs in for the
 /// repository root; that holds only for the cwd, so elsewhere git discovers
-/// the repository from `dir` (#346).
+/// the repository from `dir` (#348).
 pub(crate) fn git_in(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
