@@ -10,7 +10,7 @@ use furet_cli::report::OutputFormat;
 use furet_cli::rules::registry;
 use furet_cli::scan::ScanOptions;
 use review::ReviewArgs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod review;
@@ -109,14 +109,14 @@ fn scan(
     excludes: Vec<String>,
     output: OutputFormat,
 ) -> anyhow::Result<u8> {
-    // Issue #99: policy resolution is cwd-independent — use the repo root
-    // when inside one, otherwise the scan target itself.
-    let repo_root = furet_cli::diff::repo_root().ok();
-    let root = repo_root
-        .clone()
-        .unwrap_or_else(|| path.clone().unwrap_or_else(|| PathBuf::from(".")));
-    let (policy, _notes) = policy::load(None, &root)?;
+    // Policy and acceptances come from the repo containing the scan path,
+    // whatever the cwd (#99, #342); outside a repo, from the path itself.
     let scan_root = path.unwrap_or_else(|| PathBuf::from("."));
+    let repo_root = furet_cli::diff::repo_root(&scan_root).ok();
+    let (policy, notes) = policy::load(None, repo_root.as_deref().unwrap_or(&scan_root))?;
+    for note in notes {
+        eprintln!("{note}");
+    }
     // Issue #156: stale suppressions are checked only on a whole-tree scan
     // (the repo root, no --exclude); canonicalize to absorb /var symlinks.
     let whole_tree = repo_root.as_ref().is_some_and(|r| {
@@ -138,7 +138,7 @@ fn scan(
 }
 
 fn policy_validate(policy_path: Option<PathBuf>) -> anyhow::Result<u8> {
-    let root = furet_cli::diff::repo_root().unwrap_or_else(|_| PathBuf::from("."));
+    let root = furet_cli::diff::repo_root(Path::new(".")).unwrap_or_else(|_| PathBuf::from("."));
     let (policy, notes) = policy::load(policy_path.as_deref(), &root)?;
     for note in notes {
         eprintln!("{note}");

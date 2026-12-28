@@ -201,6 +201,51 @@ fn policy_file_supplies_environments_to_review_and_scan() {
 }
 
 #[test]
+fn scan_reads_config_from_the_scanned_repo_not_the_current_one() {
+    // Arrange: `scanned` sets a stricter gate, with a typo; `current` has no config (#342).
+    let scanned = fresh_git_repo();
+    let current = fresh_git_repo();
+    fs::write(scanned.join("big.txt"), "line\n".repeat(450)).unwrap();
+    fs::write(
+        scanned.join("furet.toml"),
+        "[gate]\nfail_on = [\"suggestion\"]\nbogus = 1\n",
+    )
+    .unwrap();
+    let path = scanned.to_str().unwrap();
+    // Act
+    let gated = furet(&current, &["scan", path]);
+    fs::write(scanned.join("furet-suppress.toml"), "not toml [").unwrap();
+    let corrupt = furet(&current, &["scan", path]);
+    // Assert: the scanned repo's gate, warnings, and suppress file all apply.
+    let stderr = String::from_utf8_lossy(&gated.stderr);
+    assert_eq!(gated.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("bogus"), "stderr: {stderr}");
+    assert_eq!(corrupt.status.code(), Some(2));
+    let _ = fs::remove_dir_all(&scanned);
+    let _ = fs::remove_dir_all(&current);
+}
+
+#[test]
+fn scan_outside_a_repo_reads_policy_from_the_scan_path() {
+    // Arrange: a plain directory with its own gate, scanned from a repo.
+    let current = fresh_git_repo();
+    let plain = std::env::temp_dir().join(format!("furet-plain-{}", std::process::id()));
+    fs::create_dir_all(&plain).unwrap();
+    fs::write(plain.join("big.txt"), "line\n".repeat(450)).unwrap();
+    fs::write(
+        plain.join("furet.toml"),
+        "[gate]\nfail_on = [\"suggestion\"]\n",
+    )
+    .unwrap();
+    // Act
+    let out = furet(&current, &["scan", plain.to_str().unwrap()]);
+    // Assert
+    assert_eq!(out.status.code(), Some(1));
+    let _ = fs::remove_dir_all(&plain);
+    let _ = fs::remove_dir_all(&current);
+}
+
+#[test]
 fn invalid_environments_table_exits_two() {
     // Arrange: a wrong type and a typo, each of which used to disable the rule.
     let dir = fresh_git_repo();

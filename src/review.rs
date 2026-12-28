@@ -13,7 +13,7 @@ use furet_cli::report::{Layer1Outcome, OutputFormat, Report, print_stdout};
 use furet_cli::rules::registry;
 use furet_cli::suppress;
 use furet_cli::telemetry::{self, RunRow};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Arguments for the `review` subcommand.
 #[derive(Debug, Args)]
@@ -71,7 +71,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // failure here is an environment error (exit 2 via main), never a
     // findings verdict. `--base` values starting with '-' are rejected
     // before any git invocation so they cannot inject diff options.
-    let repo_root = diff::repo_root()?;
+    let repo_root = diff::repo_root(Path::new("."))?;
     row.repo = telemetry::repo_slug(&repo_root);
     if let Some(b) = args.base.as_deref()
         && b.starts_with('-')
