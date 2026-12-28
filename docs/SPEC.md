@@ -157,7 +157,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 **Questions:**
 
-- `needs_human` (noul): `"Should a human reviewer approve this diff before it merges?"`
+- `needs_human` (noul): `"Should a human reviewer approve this diff before it merges?"`, with `criteria` saying what yes (a wrong diff can cause harm) and no (a routine diff) mean.
 - One `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`.
 - Clef 2 accepts at most 64 questions per request, so with 64 or more findings only `needs_human` is sent and the gate keeps every finding.
 - `questions` holds only question specs, because the API rejects extra keys; the wording stamp travels in `state` as `context.wording_version` (`WORDING_VERSION`).

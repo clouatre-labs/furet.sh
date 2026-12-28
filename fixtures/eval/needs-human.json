@@ -1,6 +1,6 @@
 {
   "name": "needs-human",
-  "wording_version": 2,
+  "wording_version": 3,
   "risk_area": "none",
     "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -7,3 +8,4 @@"],"added_lines":["transfer(order)"]}]},
   "findings": [
@@ -14,7 +14,7 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.7932},
+    "needs_human": {"type": "noul", "noul": 0.9065},
     "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {

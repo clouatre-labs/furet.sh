@@ -1,6 +1,6 @@
 {
   "name": "finding-escalate",
-  "wording_version": 2,
+  "wording_version": 3,
   "risk_area": "ci",
     "diff_state": {"files":[{"path":".github/workflows/nightly.yml","added":1,"removed":0,"hunks":["@@ -8,3 +8,4 @@"],"added_lines":["- cron: '0 3 * * 3'"]}]},
   "findings": [
@@ -14,7 +14,7 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.0728},
+    "needs_human": {"type": "noul", "noul": 0.1424},
     "finding_0": {"type": "choice", "choice": "drop", "confidence": 0.9}
   },
   "expected": {

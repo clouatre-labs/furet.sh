@@ -25,9 +25,9 @@ pub use questions::build_questions;
 pub use state::build_state;
 
 /// Version stamp for the question wording (SPEC §8.2). Bumped whenever the
-/// instruction text in `build_questions` changes; eval envelopes recorded
+/// instruction or criteria text in `build_questions` changes; eval envelopes recorded
 /// against a wording version are replayed only against the same version.
-pub const WORDING_VERSION: u32 = 2;
+pub const WORDING_VERSION: u32 = 3;
 
 /// Cloudflare credentials for the decision layer.
 pub struct Credentials {
