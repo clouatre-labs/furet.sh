@@ -8,12 +8,12 @@ furet.sh is a local-first deterministic code review CLI (Rust, edition 2024, sin
 
 ## Stack & Commands
 
-Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_json, toml 1.0, ureq 3, anyhow. Release version lives in `Cargo.toml` (single source of truth).
+Rust stable (single crate, no workspace); release version and dependencies live in `Cargo.toml`.
 
 ```sh
 # build:  cargo build --release
 # test:   cargo test
-# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --all-targets --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories licenses && bunx markdownlint-cli2 '**/*.md' && uvx --from 'reuse[charset-normalizer]' reuse lint
+# lint:   actionlint && zizmor --min-severity medium .github/workflows && cargo clippy --all-targets --profile ci -- -D warnings && cargo fmt --check && cargo deny check advisories licenses && bunx markdownlint-cli2 '**/*.md' && uvx --from 'reuse[charset-normalizer]' reuse lint && cargo run --release -- scan --fail-on issue --exclude fixtures .
 # format: cargo fmt
 # run:    cargo run -- review --base main   (or scan / rules list / policy validate)
 ```
@@ -23,7 +23,7 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 - Contribution flow (Conventional Commits, GPG/DCO signing, squash-merge, REUSE headers) lives in `CONTRIBUTING.md`.
 - Treat all repositories as public: no secrets, API keys, credentials, or PII.
 - Pin all GitHub Actions and reusable workflows to full commit SHAs; validate with `actionlint` and `zizmor --min-severity medium`.
-- Runner policy: private repos run every job on `oci-arm` only; public repos use `ubuntu-26.04-arm` only.
+- Runners: `ubuntu-26.04-arm` (org runner policy); the sole exception is the `macos-26` darwin build in `release.yml`.
 - Add new check jobs to `CI Result`'s `needs` in `.github/workflows/ci.yml`.
 
 ## Testing
@@ -35,7 +35,6 @@ Rust stable (single crate, no workspace); clap 4 (derive), regex, serde/serde_js
 
 - Add dependencies without justification in the PR description.
 - Implement features or modify files outside the assigned issue scope.
-- Change a rule's behavior without updating its fixture corpus.
 
 ## Read before editing
 

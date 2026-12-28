@@ -12,11 +12,11 @@ cargo build --release
 cargo test
 ```
 
-Statement coverage needs `cargo-llvm-cov` and the `llvm-tools-preview` component: `cargo llvm-cov --summary-only`. CI gates line coverage at 90% and region coverage at 80% via `cargo llvm-cov --locked --fail-under-lines 90 --fail-under-regions 80`.
+CI gates coverage (`cargo llvm-cov` step in `.github/workflows/ci.yml`); summarize locally with `cargo llvm-cov --summary-only` (needs `cargo-llvm-cov` and `llvm-tools-preview`).
 
 ## Commits
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat`, `fix`, `docs`, `refactor`, `ci`, `chore`, `test`), GPG-signed with a [DCO](https://developercertificate.org/) sign-off:
+Follow [Conventional Commits](https://www.conventionalcommits.org/) (types per `@commitlint/config-conventional`), GPG-signed with a [DCO](https://developercertificate.org/) sign-off:
 
 ```bash
 git commit -S --signoff -m "feat(scope): short description"
@@ -26,7 +26,7 @@ Include REUSE SPDX headers (`SPDX-License-Identifier` and `SPDX-FileCopyrightTex
 
 ## Demo recording (optional)
 
-The README demonstrates furet with its Example section; no demo recording is committed to the repository. To record one on demand, `docs/demo.tape` drives `scripts/demo.sh` through [vhs](https://github.com/charmbracelet/vhs): run `cargo build --release` first, then `vhs docs/demo.tape` from the repository root (use vhs [v0.12.1](https://github.com/charmbracelet/vhs/releases/tag/v0.12.1) or newer; v0.12.0 exits without writing output). Rendering is offline by default: `scripts/demo.sh` runs furet with `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID`, so scene 1 never engages Layer 1 even on a machine that has credentials. The tape's second scene carries the flag itself (`DEMO_LIVE=1 bash scripts/demo.sh`), so the same plain `vhs docs/demo.tape` renders it live (requires the Cloudflare credentials in the environment); without them that scene reports `skipped (no key)`. Do not export `DEMO_LIVE=1` into the `vhs` invocation: the exported value reaches scene 1's plain invocation too, and both scenes render live.
+`docs/demo.tape` records `scripts/demo.sh` on demand (no recording is committed): `cargo build --release && vhs docs/demo.tape`, with vhs [v0.12.1](https://github.com/charmbracelet/vhs/releases/tag/v0.12.1) or newer. Scene 2 calls Layer 1 and needs the Cloudflare credentials; do not export `DEMO_LIVE` into the `vhs` invocation.
 
 ## Branches & Pull Requests
 

@@ -1,11 +1,12 @@
 # Roadmap
 
-Released since v0.1.0 (2026-12-14): the Layer 0 rule families (`hygiene`, `workflow`, `parsing`, `numeric`, `secrets`) with a fixture-gated corpus, diff targeting and unified diff parsing, text/JSON/SARIF reporting with exit-code gating, `furet-suppress.toml` acceptance tracking, the `furet.toml` policy table and gate, Layer 1 Clef decision verdicts with typed keep/drop/escalate, the CI self-scan (`furet-scan`), and SLSA-provenanced prebuilt releases (SPEC §14).
+Shipped work is listed in the [releases](https://github.com/clouatre-labs/furet.sh/releases).
 
-Next, within SPEC §14 scope:
+Deferred until needed ([SPEC §14](SPEC.md#14-milestones)):
 
-- Docs page, the only deferred release-engineering item.
-- Keep the fuzz harness on `parse_unified_diff` and `classify_risk_area` until findings triage justifies deletion (SPEC §14).
-- Optional per-rule `--timing` on stderr, only on a real slowness report (SPEC §14).
+- Optional per-rule `--timing` on stderr, on a real slowness report.
+- Delete the fuzz harness once findings triage justifies it.
 
-Work is tracked as issues and milestones; SPEC §14 records resolved milestones and explicit deferrals.
+Not planned: see the non-goals in [SPEC §4](SPEC.md#4-goals-and-non-goals).
+
+Work is tracked as issues.
