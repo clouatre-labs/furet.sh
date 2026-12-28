@@ -269,8 +269,8 @@ Zero configuration for the default experience. Optional files:
 - **Precedence:** first found wins, with no merge between files: `--policy <PATH>` > repo-root `furet.toml` > built-in defaults.
 - **`[risk]` entries** override per area: the built-in `money` and `auth` rules remain unless redefined, and an unrecognized area name never matches.
 - **Exit 2:** a missing `--policy` path, a `[policy] version` other than 1, invalid TOML, or a wrong type or unknown key in `[environments]`.
-- **Warnings:** other unknown keys and invalid `[gate]`/`[risk]` values keep the defaults and warn on stderr (`review` and `policy validate` only).
-- **`scan` resolution:** `scan` reads `furet.toml` and `furet-suppress.toml` from the repository containing the current directory, whatever the scan path (outside a repository, `furet.toml` from the scan path).
+- **Warnings:** other unknown keys and invalid `[gate]`/`[risk]` values keep the defaults and warn on stderr.
+- **`scan` resolution:** `scan` reads `furet.toml` and `furet-suppress.toml` from the repository containing the scan path, whatever the current directory (outside a repository, `furet.toml` from the scan path).
 
 **`[environments]` in `furet.toml`** is the protected environment inventory for `wf/env-mismatch`; missing or empty is a no-op:
 

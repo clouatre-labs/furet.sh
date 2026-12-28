@@ -142,12 +142,14 @@ pub fn changed_files(
         .collect())
 }
 
-/// Resolve the repository root once via `git rev-parse --show-toplevel`
+/// Resolve the root of the repository containing `dir` via `git rev-parse --show-toplevel`
 /// (issue #99). Failure is an environment error (exit 2 via main), never
 /// a gate failure: a review outside a repo or with a broken git must not
 /// be mistaken for a findings verdict.
-pub fn repo_root() -> anyhow::Result<PathBuf> {
+pub fn repo_root(dir: &Path) -> anyhow::Result<PathBuf> {
     let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .context("failed to run git rev-parse; is git installed?")?;
