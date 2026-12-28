@@ -35,7 +35,8 @@ pub struct ScanOptions {
 /// Run the scan and return the exit code (0 clean, 1 findings at/above
 /// `fail_on`; errors propagate as usage/env errors).
 pub fn run(opts: &ScanOptions, policy: &Policy) -> anyhow::Result<i32> {
-    let findings = scan_tree(&opts.root, &opts.excludes, policy)?;
+    let prefix = repo_prefix(&opts.root, opts.repo_root.as_deref());
+    let findings = scan_tree(&opts.root, &prefix, &opts.excludes, policy)?;
     // Honor acceptances from furet-suppress.toml (issue #268): a corrupt
     // file fails closed, matching `review`. Stale entries (issue #156)
     // are computed on the unfiltered findings, before any suppression is
@@ -62,11 +63,28 @@ fn emit(report: &Report, output: OutputFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `root` relative to its repository root; empty at that root or outside a
+/// repository. Rules, fingerprints, and reports use repo-relative paths, as
+/// `review` does, so a subdirectory scan agrees with a root scan (#343).
+fn repo_prefix(root: &Path, repo_root: Option<&Path>) -> PathBuf {
+    let relative = || {
+        let root = root.canonicalize().ok()?;
+        let repo_root = repo_root?.canonicalize().ok()?;
+        Some(root.strip_prefix(repo_root).ok()?.to_path_buf())
+    };
+    relative().unwrap_or_default()
+}
+
 /// Walk the tree (sorted, deterministic) and collect findings. Inside a
 /// git repository the file list comes from `git ls-files` (issue #102),
 /// so `.gitignore`d paths are skipped and untracked-but-not-ignored files
 /// are still scanned; outside a repo it falls back to a plain walk.
-fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Result<Vec<Finding>> {
+fn scan_tree(
+    root: &Path,
+    prefix: &Path,
+    excludes: &[String],
+    policy: &Policy,
+) -> anyhow::Result<Vec<Finding>> {
     if !root.is_dir() {
         anyhow::bail!("scan path is not a directory: {}", root.display());
     }
@@ -103,8 +121,10 @@ fn scan_tree(root: &Path, excludes: &[String], policy: &Policy) -> anyhow::Resul
             Err(e) if e.as_bytes().contains(&0) => continue,
             Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
         };
-        for rule in rules.iter().filter(|r| r.applies(&rel_str)) {
-            findings.extend(rule.check(&rel_str, &content, policy));
+        let reported = prefix.join(&rel);
+        let reported = reported.to_string_lossy();
+        for rule in rules.iter().filter(|r| r.applies(&reported)) {
+            findings.extend(rule.check(&reported, &content, policy));
         }
     }
     findings.sort_by(|a, b| (&a.file, a.line, &a.rule_id).cmp(&(&b.file, b.line, &b.rule_id)));
