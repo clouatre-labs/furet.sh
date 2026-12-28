@@ -1,6 +1,6 @@
 {
   "name": "request-changes-money",
-  "wording_version": 2,
+  "wording_version": 3,
   "risk_area": "money",
     "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -42,3 +43,4 @@"],"added_lines":["charge(order)"]}]},
   "findings": [
@@ -14,7 +14,7 @@
     }
   ],
   "answers": {
-    "needs_human": {"type": "noul", "noul": 0.9356},
+    "needs_human": {"type": "noul", "noul": 0.9287},
     "finding_0": {"type": "choice", "choice": "keep", "confidence": 0.9}
   },
   "expected": {

@@ -20,6 +20,10 @@ pub fn build_questions(findings: &[Finding]) -> Value {
         "needs_human": {
             "type": "noul",
             "instructions": "Should a human reviewer approve this diff before it merges?",
+            "criteria": {
+                "true": "the diff can cause harm if it is wrong: money, auth, permissions, secrets, data, or runtime behavior",
+                "false": "the diff is routine: docs, formatting, or a version or digest bump",
+            },
         },
     });
     // One keep/drop/escalate choice question per Layer 0 finding,
@@ -95,5 +99,9 @@ mod tests {
             needs,
             "Should a human reviewer approve this diff before it merges?"
         );
+        // The API rejects noul criteria without both descriptions.
+        for side in ["true", "false"] {
+            assert!(questions["needs_human"]["criteria"][side].is_string());
+        }
     }
 }
