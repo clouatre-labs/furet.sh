@@ -48,7 +48,7 @@ suggestion  parse/fail-open-cast  src/config.ts:2
 2 finding(s): issue=1, suggestion=1
 ```
 
-Reproduce it from a clone with `cargo build --release && bash scripts/demo.sh`. With Layer 1 on, the report ends with the model's `needs_human` probability and the verdict.
+Reproduce it from a clone with `cargo build --release && bash scripts/demo.sh`. With Layer 1 on, the report ends with the model's `needs_human` probability and the verdict, plus the minimum choice margin (`min_margin`) when one was recorded.
 
 ## Rules
 
