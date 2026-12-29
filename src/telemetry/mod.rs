@@ -79,9 +79,7 @@ pub struct RunRow {
     /// Outcome class: `gate` (reached the gate), `usage` (the invocation's
     /// own arguments were rejected), `environment` (pre-gate failure).
     pub exit_class: &'static str,
-    /// One entry per Layer 0 finding (issue #257); omitted when empty so
-    /// old and new rows interleave in the same JSONL file.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// One entry per Layer 0 finding (issue #257).
     pub findings_detail: Vec<FindingRow>,
 }
 

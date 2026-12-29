@@ -248,7 +248,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
             }
         })
         .collect();
-    let (verdict, rejected_drops) = policy.apply_gate(&findings, risk_area, answers);
+    let verdict = policy.apply_gate(&findings, risk_area);
     // The run reached the gate: record its verdict and outcome class for
     // the telemetry row (issue #216). Pre-gate errors keep the defaults
     // (`none` / `environment`); only an in-flow argument rejection sets
@@ -269,7 +269,6 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         suppressed: (suppressed > 0).then_some(suppressed),
         layer1: Some(Layer1Outcome {
             status: layer.status(),
-            rejected_drops,
         }),
         ..Report::new(findings)
     };
@@ -295,8 +294,6 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     Ok(gate_exit(verdict, severity_breach))
 }
 
-/// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
-/// `RequestChanges` verdict all fail CI (exit 1). Only a clean approve exits 0.
 /// Minimum margin across finding decisions; `None` when none recorded.
 fn min_finding_margin(answers: &DecisionAnswers) -> Option<f64> {
     let min = answers
@@ -307,6 +304,8 @@ fn min_finding_margin(answers: &DecisionAnswers) -> Option<f64> {
     min.is_finite().then_some(min)
 }
 
+/// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
+/// `RequestChanges` verdict all fail CI (exit 1). Only a clean approve exits 0.
 fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
     if severity_breach || matches!(verdict, Verdict::NeedsHuman | Verdict::RequestChanges) {
         1

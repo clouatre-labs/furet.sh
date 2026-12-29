@@ -87,9 +87,10 @@ Rows marked `sweep … (not landed)` record issue #114 recall-sweep variants tha
 
 `eval/` holds recorded answer envelopes for the Layer 1 decision model
 (SPEC §8.3), stamped with the question wording they were recorded
-against. `tests/eval_replay.rs` replays it offline in `cargo test`: it gates
-the recorded answers under `Policy::default()`, so a local `furet.toml` cannot
-skew outcomes, and compares the result with `expected`.
+against. `tests/eval_replay.rs` replays it offline in `cargo test`: it parses
+the recorded answers and gates the findings under `Policy::default()`, so a
+local `furet.toml` cannot skew outcomes, and compares the result with
+`expected`.
 `examples/eval-drift.rs` replays it live every week and compares each finding's
 live `keep`/`drop`/`escalate` choice with the one in `answers`; a mismatch is
 drift. Each file is one JSON envelope named after its case:

@@ -65,12 +65,10 @@ pub struct Report {
     pub summary: Summary,
 }
 
-/// Whether the decision layer ran, failed, or was skipped, and how many
-/// `drop` answers target issue findings (issue #101); no finding changes.
+/// Whether the decision layer ran, failed, or was skipped (issue #101).
 #[derive(Debug, Serialize)]
 pub struct Layer1Outcome {
     pub status: &'static str,
-    pub rejected_drops: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -170,7 +168,6 @@ impl Report {
         let mut run_properties = serde_json::Map::new();
         if let Some(outcome) = &self.layer1 {
             run_properties.insert("layer1Status".into(), outcome.status.into());
-            run_properties.insert("rejectedDrops".into(), outcome.rejected_drops.into());
         }
         if let Some(suppressed) = self.suppressed {
             run_properties.insert("suppressed".into(), suppressed.into());
@@ -216,10 +213,7 @@ mod tests {
     fn review_report(suppressed: Option<usize>) -> Report {
         Report {
             suppressed,
-            layer1: Some(Layer1Outcome {
-                status: "skipped",
-                rejected_drops: 0,
-            }),
+            layer1: Some(Layer1Outcome { status: "skipped" }),
             ..Report::new(Vec::new())
         }
     }
