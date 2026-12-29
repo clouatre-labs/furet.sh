@@ -58,7 +58,7 @@ pub struct Report {
 }
 
 /// Whether the decision layer ran, failed, or was skipped, and how many
-/// `drop` decisions the severity floor rejected (issue #101).
+/// `drop` answers target issue findings (issue #101); no finding changes.
 #[derive(Debug, Serialize)]
 pub struct Layer1Outcome {
     pub status: &'static str,

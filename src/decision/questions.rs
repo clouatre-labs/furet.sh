@@ -29,8 +29,7 @@ pub fn build_questions(findings: &[Finding]) -> Value {
     // One keep/drop/escalate choice question per Layer 0 finding,
     // instructions quoting the finding so the model judges the actual
     // text. Answers are keyed `finding_<i>` in finding order. Past the
-    // API's question cap only `needs_human` is sent; the gate then keeps
-    // every finding (answer-count mismatch, SPEC §8.2).
+    // API's question cap only `needs_human` is sent (SPEC §8.2).
     let per_finding = if findings.len() < MAX_QUESTIONS {
         findings
     } else {

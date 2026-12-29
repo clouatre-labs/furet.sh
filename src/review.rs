@@ -70,7 +70,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // Fail-closed targeting (issue #99): resolve the repo root once; a
     // failure here is an environment error (exit 2 via main), never a
     // findings verdict. `--base` values starting with '-' are rejected
-    // before any git invocation so they cannot inject diff options.
+    // before git diff runs so they cannot inject diff options.
     let repo_root = diff::repo_root(Path::new("."))?;
     row.repo = telemetry::repo_slug(&repo_root);
     if let Some(b) = args.base.as_deref()
@@ -112,7 +112,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
     // Apply path-applicable rules to the full content of each changed
     // file, but report findings only on added lines (issue #102): a
     // defect on an untouched context line is pre-existing, not introduced
-    // by this diff. Unreadable or binary files contribute path-only checks.
+    // by this diff. Unreadable files contribute path-only checks.
     let rules = registry();
     let mut findings: Vec<Finding> = Vec::new();
     for (f, oid) in files.iter().zip(&oids) {

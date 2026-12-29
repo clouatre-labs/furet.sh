@@ -16,7 +16,7 @@ fn applies_numeric(path: &str) -> bool {
         .any(|ext| path.ends_with(ext))
 }
 
-/// `identifier = 12345` style assignments (also `:=` and Go `:=`). The
+/// `identifier = 12345` style assignments. The
 /// optional `: type` suffix lets typed constants (`pub const MAX_FEE_BPS:
 /// u16 = 15_000`, issue #114) capture the constant name in group 1
 /// instead of the type name.

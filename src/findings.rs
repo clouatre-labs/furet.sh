@@ -35,7 +35,7 @@ impl fmt::Display for Severity {
     }
 }
 
-/// How confident the rule (or decision) is in the finding.
+/// How confident the rule is in the finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
