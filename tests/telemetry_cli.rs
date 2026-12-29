@@ -5,9 +5,77 @@
 
 mod common;
 
-use common::{bin, furet, git_repo_with_branch_secret, unique_temp_dir};
+use common::{bin, commit_file, furet, git, git_repo_with_branch_secret, unique_temp_dir};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn rev_parse(dir: &Path, rev: &str) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", rev])
+        .output()
+        .expect("run git rev-parse");
+    assert!(out.status.success(), "git rev-parse {rev} failed");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Run `furet review --no-model` with `args` and return its logged row.
+fn review_row(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let state = unique_temp_dir("furet-test-state-head-row");
+    let out = bin()
+        .args(["review", "--no-model"])
+        .args(args)
+        .env("XDG_STATE_HOME", &state)
+        .current_dir(dir)
+        .output()
+        .expect("run furet review");
+    let entry = fs::read_dir(state.join("furet"))
+        .expect("state log dir")
+        .next()
+        .expect("one log file")
+        .expect("log entry");
+    let content = fs::read_to_string(entry.path()).expect("read log");
+    let row: serde_json::Value = serde_json::from_str(content.trim()).expect("parse row");
+    assert_eq!(row["exit_code"], out.status.code().expect("exit code"));
+    let _ = fs::remove_dir_all(&state);
+    row
+}
+
+#[test]
+fn row_head_is_the_reviewed_commit() {
+    // Arrange: an annotated tag ahead of main and behind HEAD.
+    let dir = git_repo_with_branch_secret();
+    git(&dir, &["tag", "--no-sign", "-a", "v1", "-m", "v1"]);
+    commit_file(&dir, "later.txt", "later\n");
+    let tagged = rev_parse(&dir, "v1^{commit}");
+    let head = rev_parse(&dir, "HEAD");
+    for (args, expected) in [
+        (["--base", "main", "v1"].as_slice(), &tagged),
+        (&["--staged"], &head),
+        (&[], &head),
+    ] {
+        // Act
+        let row = review_row(&dir, args);
+        // Assert
+        assert_eq!(row["head"], expected.as_str(), "{args:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn row_head_is_null_in_a_repo_without_a_commit() {
+    // Arrange
+    let dir = unique_temp_dir("furet-test-repo-unborn");
+    git(&dir, &["init", "-b", "main"]);
+    // Act
+    let row = review_row(&dir, &["--staged"]);
+    // Assert
+    assert_eq!(row["exit_code"], 0);
+    assert!(row["head"].is_null(), "row: {row}");
+    let _ = fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn review_appends_one_jsonl_row_to_the_state_log() {
@@ -40,6 +108,7 @@ fn review_appends_one_jsonl_row_to_the_state_log() {
     assert!(row["ts"].is_u64());
     assert!(row["repo"].is_null(), "fresh test repo has no origin");
     assert_eq!(row["base"], "main");
+    assert_eq!(row["head"], rev_parse(&dir, "HEAD"));
     assert_eq!(row["exit_code"], 1);
     assert_eq!(row["decision_layer"], "skipped");
     assert_eq!(row["decision_layer_reason"], "--no-model");
@@ -137,6 +206,7 @@ fn usage_rejection_row_records_usage_class_and_no_verdict() {
         let row: serde_json::Value = serde_json::from_str(lines[0]).expect("parse row");
         assert_eq!(row["exit_code"], 2);
         assert_eq!(row["exit_class"], "usage");
+        assert!(row["head"].is_null(), "row: {row}");
         assert_eq!(row["verdict"], "none");
         assert_eq!(row["decision_layer"], "skipped");
         let _ = fs::remove_dir_all(&state);
