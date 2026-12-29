@@ -1,0 +1,9 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -3,5 +3,4 @@
+ permissions:
+   contents: read
+-  pull-requests: write
+ jobs:
+   deploy:

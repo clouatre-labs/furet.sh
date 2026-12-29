@@ -33,22 +33,12 @@ pub(super) fn line_at(content: &str, offset: usize) -> u32 {
 pub(super) static PERMISSIONS_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?im)^\s*permissions:").expect("valid regex"));
 
-pub(super) static GRANTED_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*(write|all)|^\s*permissions:\s*(write-all|read-all)").expect("valid regex")
-});
-
-/// Scopes that satisfy write usage of `gh pr` (issue #263): inline
-/// `write|all` scopes and the `write-all` shorthand only. `read-all` and
-/// read-level scopes grant no write access and are deliberately excluded.
+/// Scopes that satisfy write usage of `gh pr` (issue #263): `write|all`
+/// scopes, on their own line or inside an inline `permissions: {...}` map,
+/// quoted or not, and the `write-all` shorthand. The inline map is never
+/// read past a `#`. `read-all` and read-level scopes grant no write access
+/// and are deliberately excluded.
 pub(super) static WRITE_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*(write|all)|^\s*permissions:\s*write-all")
-        .expect("valid regex")
-});
-
-/// Any-value scope line in the post-image (#264): a scope key carrying any
-/// value (e.g. a `write` -> `read` hardening) counts as retained scope
-/// evidence and silences scope-only removal findings.
-pub(super) static ADDED_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^\s+(pull-requests|contents)\s*:\s*\S|^\s*permissions:\s*\S")
+    Regex::new(r#"(?im)^(?:\s+|\s*permissions:\s*\{(?:[^#}\n]*,)?\s*)(pull-requests|contents)\s*:\s*["']?(write|all)|^\s*permissions:\s*["']?write-all"#)
         .expect("valid regex")
 });

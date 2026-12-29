@@ -3,23 +3,14 @@
 
 //! Workflow permissions-removal rule (diff-mode removal evidence).
 
-use super::{ADDED_SCOPE, GRANTED_SCOPE, PERMISSIONS_BLOCK, is_workflow};
+use super::{PERMISSIONS_BLOCK, is_workflow};
 use crate::diff::ChangedFile;
 use crate::findings::{Confidence, Finding, Severity};
 use crate::policy::Policy;
 use crate::rules::{Rule, RuleMeta};
-use regex::Regex;
 
-/// Flag diffs that remove a workflow permissions block or a granted
-/// scope (`permissions:` key, `pull-requests/contents: write`, write-all)
-/// when the diff adds no replacement (churn guard).
-///
-/// The rule is a classifier (#264). Block-key removal dominates: a removed
-/// `permissions:` key with no added `permissions:` line fires even when
-/// unrelated scope lines are added elsewhere. Scope-only removal (a granted
-/// `write|all` line removed while the block survives) is silenced when any
-/// added scope line carries any value — a `write` -> `read` hardening is
-/// a fix, not a regression.
+/// Flag diffs that remove a workflow permissions block (the `permissions:`
+/// key) when the diff adds no replacement (churn guard).
 ///
 /// A removed block is silent when the post-image keeps its top-level block
 /// and every job has its own (#300): the block left with a deleted job.
@@ -27,10 +18,8 @@ use regex::Regex;
 /// block, when another mapping follows `jobs:`, or when job ids are not
 /// indented by two spaces.
 ///
-/// Documented limitations: a scope legitimately moved between jobs in one
-/// diff is silenced by the file-wide added-line check, and removing a
-/// single scope line with no added scope line anywhere (block kept in
-/// context) still fires — the known residual is left out of scope.
+/// Documented limitation: an added `permissions:` line anywhere in the
+/// file's diff silences the removal of another block.
 ///
 /// Deliberately co-fires with `wf/missing-permission`: a diff that strips
 /// permissions while retaining privileged `gh` usage violates both rules,
@@ -72,7 +61,7 @@ impl Rule for RemovedPermissions {
             id: "wf/removed-permissions",
             severity: Severity::Warning,
             confidence: Confidence::High,
-            description: "Diff removes a workflow permissions block or a granted scope",
+            description: "Diff removes a workflow permissions block",
             authority: "https://docs.github.com/actions/security-for-github-actions/security-guides/automatic-token-authentication",
             remediation: "see the linked authority for the recommended fix",
         };
@@ -95,46 +84,29 @@ impl Rule for RemovedPermissions {
             if !self.applies(&f.path) {
                 continue;
             }
-            // Churn guard: classify the post-image (the diff's added
-            // lines) file-wide, across all hunks, before anchoring on
-            // removed lines. Block-key removal dominates; only scope-only
-            // removal may be silenced by an added any-value scope line.
-            // The patterns anchor on leading whitespace, so a full-line `#`
-            // comment is never evidence on either side (issue #110).
-            let added = |re: &Regex| {
-                f.hunks
+            // The `^\s*` anchor excludes full-line `#` comments on either
+            // side (issue #110).
+            let anchor = f.hunks.iter().find_map(|h| {
+                let start = hunk_removed_start(&h.header)?;
+                let i = h
+                    .removed_lines
                     .iter()
-                    .flat_map(|h| &h.added_lines)
-                    .any(|l| re.is_match(l))
-            };
-            let mut block_removed = false;
-            let mut anchor: Option<u32> = None;
-            for h in &f.hunks {
-                let Some(start) = hunk_removed_start(&h.header) else {
-                    continue;
-                };
-                for (i, line) in h.removed_lines.iter().enumerate() {
-                    let block = PERMISSIONS_BLOCK.is_match(line);
-                    if block || GRANTED_SCOPE.is_match(line) {
-                        block_removed |= block;
-                        anchor.get_or_insert(start + i as u32);
-                        break;
-                    }
-                }
-            }
-            let silencer = if block_removed {
-                &PERMISSIONS_BLOCK
-            } else {
-                &ADDED_SCOPE
-            };
+                    .position(|l| PERMISSIONS_BLOCK.is_match(l))?;
+                Some(start + i as u32)
+            });
+            let re_added = f
+                .hunks
+                .iter()
+                .flat_map(|h| &h.added_lines)
+                .any(|l| PERMISSIONS_BLOCK.is_match(l));
             if let Some(line) = anchor
-                && !added(silencer)
-                && !(block_removed && every_job_keeps_a_block(content))
+                && !re_added
+                && !every_job_keeps_a_block(content)
             {
                 findings.push(self.meta().finding(
                     &f.path,
                     line,
-                    "this diff removes the workflow's permissions block (or a granted scope); the GITHUB_TOKEN falls back to the default (often too broad) policy for every remaining job".to_string(),
+                    "this diff removes the workflow's permissions block; the GITHUB_TOKEN falls back to the default (often too broad) policy for every remaining job".to_string(),
                 ));
             }
         }
