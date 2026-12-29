@@ -153,7 +153,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 ### 8.2 Request sketch
 
-**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`, verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`). This client is deliberately minimal (clef-2 only, one call, no retry). hwo (`clouatre-labs/hwo`, `src/clef/`) speaks the same protocol, so mirror protocol fixes there and here (endpoint, envelope, caps, provider error codes such as the slash-in-choice-ID rejection, cloudflare/ai#702).
+**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`, verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`). This client is deliberately minimal (clef-2 only, one call, no retry). hwo (`clouatre-labs/hwo`, `src/clef/`) speaks the same protocol, so mirror protocol fixes there and here (endpoint, envelope, caps, provider error codes). The slash-in-choice-ID rejection (cloudflare/ai#702) is retired as a live fact: re-verified accepted on clef, clef-2 and clef-flash 2026-12-29 (hwo judge, choice criterion `ok/signed`).
 
 **Questions:**
 
