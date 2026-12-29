@@ -12,6 +12,7 @@
 //! or stderr. Rows for runs that error before the gate (exit 2) carry zero
 //! findings and a `skipped` decision layer with no reason.
 
+use crate::diff::git_in;
 use crate::findings::{Finding, Severity};
 use serde::Serialize;
 use std::fs::OpenOptions;
@@ -63,6 +64,7 @@ pub struct RunRow {
     pub ts: u64,
     pub repo: Option<String>,
     pub base: Option<String>,
+    pub head: Option<String>,
     pub exit_code: u8,
     /// `on` | `skipped` | `failed`.
     pub decision_layer: &'static str,
@@ -97,6 +99,7 @@ impl RunRow {
             ts,
             repo: None,
             base: base.map(str::to_string),
+            head: None,
             exit_code: 0,
             decision_layer: "skipped",
             decision_layer_reason: None,
@@ -166,6 +169,25 @@ pub fn repo_slug(repo_root: &Path) -> Option<String> {
         return None;
     }
     parse_slug(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Full id of the commit `rev` names; `None` when it does not resolve.
+pub fn commit_id(repo_root: &Path, rev: &str) -> Option<String> {
+    let spec = format!("{rev}^{{commit}}");
+    let output = git_in(repo_root)
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Parse `owner/name` from a remote URL (https, ssh, or `ssh://` forms).

@@ -307,6 +307,7 @@ Every `review` run, except one whose arguments fail to parse or whose stdout wri
 - `timestamp`: ISO-8601 UTC wall-clock time of run start.
 - `ts`: Unix seconds of run start.
 - `repo`, `base`: `owner/name` from the origin remote (null when absent) and the reviewed base ref (null when unset).
+- `head`: full commit id of `REFERENCE`, else `HEAD`; null when it does not resolve or the arguments are rejected.
 - `exit_code`: the run's gate exit code (2 for environment errors).
 - `decision_layer`: `on` | `skipped` | `failed`; `decision_layer_reason` explains skips.
 - `findings`: per-severity counts (`info`, `suggestion`, `warning`, `issue`).

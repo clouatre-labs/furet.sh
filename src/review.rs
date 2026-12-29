@@ -89,6 +89,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
             anyhow::bail!("{name} must be a ref, not empty");
         }
     }
+    row.head = telemetry::commit_id(&repo_root, args.reference.as_deref().unwrap_or("HEAD"));
     let (policy, notes) = policy::load(args.policy.as_deref(), &repo_root)?;
     for note in notes {
         eprintln!("{note}");

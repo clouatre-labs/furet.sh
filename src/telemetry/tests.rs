@@ -65,6 +65,7 @@ fn row_serializes_single_line_with_keys_in_issue_order() {
         "\"ts\":",
         "\"repo\":",
         "\"base\":",
+        "\"head\":",
         "\"exit_code\":",
         "\"decision_layer\":",
         "\"decision_layer_reason\":",
