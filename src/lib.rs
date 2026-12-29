@@ -5,7 +5,8 @@
 //!
 //! Layer 0 runs deterministic rules over git diffs and file trees.
 //! Layer 1 optionally adds one decision-model call (Clef 2) whose typed
-//! keep/drop/escalate answers are advisory: reported, never gating.
+//! keep/drop/escalate answers are advisory: recorded in the local run log
+//! only, never gating.
 
 #[doc(hidden)]
 pub mod decision;
