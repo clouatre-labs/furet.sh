@@ -80,6 +80,24 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
     })
 }
 
+/// Surface `errors[].message` strings when the Clef envelope reports a
+/// failure; `None` falls back to the generic text.
+fn envelope_failure_reason(payload: &Value) -> Option<String> {
+    if payload.get("success").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let messages = payload
+        .get("errors")
+        .and_then(Value::as_array)
+        .map(|errs| {
+            errs.iter()
+                .filter_map(|e| e.get("message").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    (!messages.is_empty()).then(|| messages.join("; "))
+}
+
 /// Replace token and account id occurrences so secrets never surface in
 /// error strings.
 fn redact(text: &str, creds: &Credentials) -> String {
@@ -114,7 +132,9 @@ pub fn call(
             .header("Content-Type", "application/json")
             .send_json(body)?;
         let payload: Value = response.body_mut().read_json()?;
-        if payload.get("success").and_then(Value::as_bool) != Some(true) {
+        if let Some(reason) = envelope_failure_reason(&payload) {
+            anyhow::bail!(reason);
+        } else if payload.get("success").and_then(Value::as_bool) != Some(true) {
             anyhow::bail!("cloudflare returned an unexpected response envelope");
         }
         let answers = payload
@@ -174,6 +194,59 @@ mod tests {
         for answers in &out_of_range {
             assert!(parse_answers(answers).is_err(), "accepted {answers}");
         }
+    }
+
+    #[test]
+    fn envelope_failure_reason_surfaces_error_messages() {
+        // Happy path: single message.
+        let payload: Value = serde_json::from_str(
+            r#"{"success": false, "errors": [{"code": 10000, "message": "Authentication error"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            envelope_failure_reason(&payload).as_deref(),
+            Some("Authentication error")
+        );
+        // Multiple messages join with '; '.
+        let multi: Value = serde_json::from_str(
+            r#"{"success": false, "errors": [{"message": "a"}, {"message": "b"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(envelope_failure_reason(&multi).as_deref(), Some("a; b"));
+    }
+
+    #[test]
+    fn envelope_failure_reason_falls_back_when_no_messages() {
+        // Missing, empty, and non-string messages all yield None so the
+        // caller falls back to the generic text.
+        assert_eq!(envelope_failure_reason(&json!({"success": false})), None);
+        assert_eq!(
+            envelope_failure_reason(&json!({"success": false, "errors": []})),
+            None
+        );
+        assert_eq!(
+            envelope_failure_reason(
+                &json!({"success": false, "errors": [{"code": 1}, {"message": 42}]})
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn failed_envelope_error_message_is_redacted() {
+        // A token embedded in an errors[].message never surfaces.
+        let creds = Credentials {
+            token: "s3cret".into(),
+            account_id: "acct123".into(),
+        };
+        let payload = json!({
+            "success": false,
+            "errors": [{"message": "bad key s3cret provided"}]
+        });
+        let reason = envelope_failure_reason(&payload).unwrap();
+        let out = redact(&reason, &creds);
+        assert!(!out.contains("s3cret"));
+        assert_eq!(out, "bad key [redacted] provided");
     }
 
     #[test]
