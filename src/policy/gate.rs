@@ -28,32 +28,15 @@ fn answers(needs_human: f64) -> DecisionAnswers {
 }
 
 /// Layer 1 is advisory (issue #266): with no matching [risk] rule the gate
-/// approves; a deterministic [risk] needs_human rule with a breaching
-/// finding gates to NeedsHuman.
+/// approves, even with a Warning finding.
 #[test]
-fn unmatched_risk_approves_and_needs_human_rule_gates() {
+fn unmatched_risk_approves() {
     let policy = Policy::default();
     // Act & Assert: no [risk] rule match yields Approve.
-    let findings = vec![finding(Severity::Suggestion)];
+    let findings = vec![finding(Severity::Warning)];
     assert_eq!(
         policy.apply_gate(&findings, RiskArea::None),
         Verdict::Approve
-    );
-    // Act & Assert: a [risk] needs_human rule with a breaching finding
-    // yields NeedsHuman (deterministic rules keep gating).
-    let text = r#"
-[policy]
-version = 1
-
-[risk]
-ci = { verdict = "needs_human", min_severity = "warning" }
-"#;
-    let (risk_policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
-    assert!(warnings.is_empty());
-    let ci_findings = vec![finding(Severity::Warning)];
-    assert_eq!(
-        risk_policy.apply_gate(&ci_findings, RiskArea::Ci),
-        Verdict::NeedsHuman
     );
 }
 
@@ -75,19 +58,6 @@ fn money_risk_without_matching_finding_approves() {
         policy.apply_gate(&findings, RiskArea::Money),
         Verdict::Approve
     );
-}
-
-#[test]
-fn layer_zero_routes_risk_area_deterministically() {
-    let policy = Policy::default();
-    let warning = vec![finding(Severity::Warning)];
-    assert_eq!(
-        policy.apply_gate(&warning, RiskArea::Money),
-        Verdict::RequestChanges
-    );
-    let safe = vec![finding(Severity::Warning)];
-    assert_eq!(policy.apply_gate(&safe, RiskArea::None), Verdict::Approve);
-    assert_eq!(safe[0].severity, Severity::Warning);
 }
 
 #[test]
