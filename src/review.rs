@@ -263,6 +263,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         verdict: Some(verdict),
         risk_area: Some(risk_area),
         needs_human: answers.map(|a| a.needs_human),
+        input_tokens: answers.and_then(|a| a.input_tokens),
         suppressed: (suppressed > 0).then_some(suppressed),
         layer1: Some(Layer1Outcome {
             status: layer.status(),

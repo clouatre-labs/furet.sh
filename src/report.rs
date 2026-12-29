@@ -46,6 +46,10 @@ pub struct Report {
     pub risk_area: Option<RiskArea>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_human: Option<f64>,
+    /// Raw input tokens from the Layer 1 call (issue #360); set only on a
+    /// successful decision call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
     /// Findings filtered by `furet-suppress.toml` (issue #168); `review`
     /// sets it only when non-zero.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +89,7 @@ impl Report {
             verdict: None,
             risk_area: None,
             needs_human: None,
+            input_tokens: None,
             suppressed: None,
             layer1: None,
             summary: Summary {
@@ -239,6 +244,25 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+    }
+
+    #[test]
+    fn report_json_carries_input_tokens_only_when_set() {
+        // Arrange: set on a successful decision call, absent otherwise.
+        let with = Report {
+            layer: Some("decision"),
+            input_tokens: Some(123),
+            ..Report::new(Vec::new())
+        };
+        let without = Report::new(Vec::new());
+        // Act
+        let with_json: serde_json::Value =
+            serde_json::from_str(&with.render_json().unwrap()).unwrap();
+        let without_json: serde_json::Value =
+            serde_json::from_str(&without.render_json().unwrap()).unwrap();
+        // Assert
+        assert_eq!(with_json["input_tokens"], 123);
+        assert!(without_json.get("input_tokens").is_none());
     }
 
     #[test]

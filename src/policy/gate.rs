@@ -22,6 +22,7 @@ fn finding(severity: Severity) -> Finding {
 fn answers(needs_human: f64) -> DecisionAnswers {
     DecisionAnswers {
         needs_human,
+        input_tokens: None,
         finding_decisions: Vec::new(),
     }
 }
