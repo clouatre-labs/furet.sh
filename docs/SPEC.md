@@ -99,13 +99,13 @@ Implemented in `src/findings.rs`: `rule_id`, `severity` (Info | Suggestion | War
 
 | Family | Rule examples | Notes |
 |---|---|---|
-| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` or `gh api` with no `permissions:` block, or a `gh pr` write without a write scope; `gh api` passes under any block, since its required scope cannot be read from the command), `wf/removed-permissions` (diff removes a permissions block or granted scope with no compliant post-image; see Removal evidence below), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (schedule windows that cannot fire), `wf/env-mismatch` (workflow environment not declared in `[environments]` in `furet.toml`) | Encodes aptu blockers |
+| **CI workflows** | `wf/missing-permission` (workflow uses `gh pr …` or `gh api` with no `permissions:` block, or a `gh pr` write without a write scope; `gh api` passes under any block, since its required scope cannot be read from the command), `wf/removed-permissions` (diff removes a permissions block or granted scope without adding a replacement; see Removal evidence below), `wf/pull-request-target` (untrusted-code checkout in `pull_request_target`), `wf/cron-window` (a field count other than 5, or day-of-month and day-of-week both restricted, which cron treats as OR), `wf/env-mismatch` (workflow environment not declared in `[environments]` in `furet.toml`) | Encodes aptu blockers |
 | **Fail-open parsing** | `parse/fail-open-cast` (a silent or permissive default after a parse call, such as `unwrap_or_default`, `\|\| MAX`, a cast with `unwrap_or`, or a catch/except returning a large default; a cast combined with `??` fires with or without a parse call), `parse/unknown-to-permissive` (a wildcard, default, or else arm near a parse or validate call mapping unknown input to `true`/`Live`/`Enabled`/`Active`/`On`) | Regex-based at PoC; tree-sitter later |
 | **Numeric sanity** | `num/constant-order-of-magnitude` (wei/decimals-style conversions), `num/percent-bounds` (rule severity is Suggestion; only the physically impossible bps > 10000 branch overrides per-finding to Issue — percent > 100 and negative rates stay suggestions) | Narrow, high-precision rules only |
 | **Secrets** | `sec/hardcoded-secret`: port of aptu `security/patterns.json` plus AWS, Slack, JWT, PEM private-key, and credentialed database-URL patterns | Ported and tested in aptu |
 | **Diff hygiene** | `hygiene/generated-file`, `hygiene/oversize-file` (data formats such as JSON, lockfiles, patches, SVGs, and minified bundles are out of scope) | `review` scoping below |
 
-**Comment lines** are not rule evidence: a pattern that only appears on a full-line YAML `#` comment does not fire; an inline trailing comment after real code does not mask the line.
+**Comment lines** are not evidence for `wf/*` rules: a pattern that only appears on a full-line YAML `#` comment does not fire; an inline trailing comment after real code does not mask the line.
 
 **Delegated classes** go to specialized tools rather than Layer 0 regexes: workflow script injection, unpinned third-party actions, and invalid cron dates belong to zizmor/actionlint, and JSON-embedded or unquoted YAML secrets belong to Betterleaks. Known regex-scope misses are documented in `fixtures/README.md` rather than massaged into passing.
 
@@ -119,7 +119,7 @@ Implemented in `src/findings.rs`: `rule_id`, `severity` (Info | Suggestion | War
 
 **Removal evidence** runs through a separate `Rule::check_diff` hook over the parsed `ChangedFile` list:
 
-- `wf/removed-permissions` fires (Warning severity) when a hunk removes a permissions block or granted scope (with the comment guard re-applied on removed text) and the post-image no longer carries that evidence, so removing and re-adding the same scope in one diff does not fire.
+- `wf/removed-permissions` fires (Warning severity) when a hunk removes a permissions block or granted scope (with the comment guard re-applied on removed text) and the file's diff adds no replacement block or scope line, so removing and re-adding the same scope in one diff does not fire.
 - A removed block is also silent when the post-image keeps its top-level block and every job has its own, which allows deleting a job with its block; it still fires when a remaining job inherits the top-level block or another mapping follows `jobs:`.
 - It deliberately co-fires with `wf/missing-permission` when privileged usage is retained, each rule reporting its own facet, with `furet-suppress.toml` as the acceptance escape hatch.
 - Documented scope miss: a pure file deletion produces no `ChangedFile`, so deleting a violating workflow outright is invisible to diff-mode review.
@@ -159,7 +159,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 - `needs_human` (noul): `"Should a human reviewer approve this diff before it merges?"`, with `criteria` saying what yes (a wrong diff can cause harm) and no (a routine diff) mean.
 - One `choice` question per Layer 0 finding (`finding_0`, `finding_1`, ...): `keep / drop / escalate`.
-- Clef 2 accepts at most 64 questions per request, so with 64 or more findings only `needs_human` is sent and the gate keeps every finding.
+- Clef 2 accepts at most 64 questions per request, so with 64 or more findings only `needs_human` is sent.
 - `questions` holds only question specs, because the API rejects extra keys; the wording stamp travels in `state` as `context.wording_version` (`WORDING_VERSION`).
 
 **State:**

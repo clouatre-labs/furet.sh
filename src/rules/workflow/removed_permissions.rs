@@ -12,7 +12,7 @@ use regex::Regex;
 
 /// Flag diffs that remove a workflow permissions block or a granted
 /// scope (`permissions:` key, `pull-requests/contents: write`, write-all)
-/// when the post-image no longer carries that evidence (churn guard).
+/// when the diff adds no replacement (churn guard).
 ///
 /// The rule is a classifier (#264). Block-key removal dominates: a removed
 /// `permissions:` key with no added `permissions:` line fires even when

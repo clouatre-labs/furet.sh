@@ -55,8 +55,8 @@ struct ChoiceAnswer {
 /// Parse the `result.answers` object into typed answers. Errors on a
 /// missing, malformed, or out-of-range (not a finite value in [0, 1])
 /// `needs_human` probability. Per-finding answers (`finding_<i>`) are
-/// collected in order; a malformed one fails the whole call, so the gate
-/// keeps every finding (SPEC §8.4 semantics).
+/// collected in order; a malformed one fails the whole call
+/// (SPEC §8.4).
 pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
     let needs_human = answers
         .get("needs_human")

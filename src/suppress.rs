@@ -190,7 +190,7 @@ pub fn apply_with_notices(
 }
 
 /// Count findings that match an entry but are not [`is_suppressible`]:
-/// entries [`apply`] ignores, reported on stderr by `review`.
+/// entries [`apply`] ignores, reported on stderr.
 pub fn ignored_count(findings: &[Finding], suppressions: &[SuppressedFinding]) -> usize {
     findings
         .iter()

@@ -1,6 +1,6 @@
 # Release: create the GitHub Release, then publish the crate to crates.io
 # (irreversible, so last).
-# KISS, per SPEC §14: single crate, one tag-driven workflow. Version bumps
+# Single crate, one tag-driven workflow. Version bumps
 # are ordinary PRs to Cargo.toml; a signed tag on main triggers this file.
 name: Release
 
