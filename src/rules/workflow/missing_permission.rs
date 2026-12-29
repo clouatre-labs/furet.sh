@@ -27,7 +27,7 @@ static GH_WRITE_USAGE: LazyLock<Regex> = LazyLock::new(|| {
 /// list is a heuristic: per-gh-command token scopes are not officially
 /// documented, so it is pinned by fixtures. Any other subcommand, known or
 /// not, is write usage: unknown subcommands fail closed.
-const PR_READ_SUBCOMMANDS: [&str; 5] = ["view", "list", "status", "diff", "checks"];
+const PR_READ_SUBCOMMANDS: [&str; 6] = ["view", "list", "status", "diff", "checks", "checkout"];
 
 /// A `gh api` or `gh pr [-R <repo>] <sub>` mention. One that is only printed
 /// (`echo "run gh pr create"`) counts as usage too: an accepted limit.

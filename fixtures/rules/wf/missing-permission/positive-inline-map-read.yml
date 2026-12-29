@@ -1,0 +1,8 @@
+name: inline-map-read
+on: push
+permissions: {contents: read}
+jobs:
+  pr:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr create

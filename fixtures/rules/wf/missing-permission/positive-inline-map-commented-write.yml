@@ -1,0 +1,8 @@
+name: inline-map-commented-write
+on: push
+permissions: {contents: read} # pull-requests: write
+jobs:
+  pr:
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - run: gh pr create
