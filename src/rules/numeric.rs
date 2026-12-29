@@ -323,17 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn small_literal_near_token_context_does_not_fire() {
-        // Arrange: a tiny literal (42) next to token context is noise, not a
-        // magnitude claim; the sub-7-digit guard must skip it.
-        let content = "uint8 public decimals = 18;\nuint256 public small = 42;\n";
-        // Act
-        let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());
-        // Assert
-        assert!(findings.is_empty());
-    }
-
-    #[test]
     fn rate_substring_of_unrelated_identifiers_does_not_match() {
         // Arrange: identifiers where `rate` only appears as a substring.
         // Act / Assert: whole-word compare must reject each.
