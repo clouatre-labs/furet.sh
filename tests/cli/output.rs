@@ -79,7 +79,6 @@ fn review_output_json_is_valid_json_without_prefix_or_suffix() {
     assert!(parsed.get("needs_human").is_none());
     // Layer 1 outcome (issue #101): keyless run surfaces as skipped.
     assert_eq!(parsed["layer1"]["status"], "skipped");
-    assert_eq!(parsed["layer1"]["rejected_drops"], 0);
     assert_eq!(parsed["summary"]["total"], 1);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -162,7 +161,6 @@ fn review_output_sarif_is_valid_json_without_prefix_or_suffix() {
     );
     // Layer 1 outcome in the SARIF run property bag (issue #101).
     assert_eq!(parsed["runs"][0]["properties"]["layer1Status"], "skipped");
-    assert_eq!(parsed["runs"][0]["properties"]["rejectedDrops"], 0);
     let _ = fs::remove_dir_all(&dir);
 }
 

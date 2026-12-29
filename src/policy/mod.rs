@@ -11,7 +11,7 @@ mod gate;
 
 pub use parse::{load, parse_toml};
 
-use crate::decision::{Choice, DecisionAnswers, RiskArea};
+use crate::decision::{DecisionAnswers, RiskArea};
 use crate::findings::{Finding, Severity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -89,36 +89,19 @@ impl Default for Policy {
 impl Policy {
     /// Gate the findings: a `[risk]` rule for `risk_area` with a finding
     /// at/above its `min_severity` yields that rule's verdict, otherwise
-    /// `Approve`. Layer 1 is advisory (issue #266): `answers` never change
-    /// the findings or the verdict. The second value counts the `drop`
-    /// answers aimed at `Severity::Issue` findings, which the severity
-    /// floor would reject (issue #101), so the report can show them.
-    pub fn apply_gate(
-        &self,
-        findings: &[Finding],
-        risk_area: RiskArea,
-        answers: Option<&DecisionAnswers>,
-    ) -> (Verdict, usize) {
-        let rejected_drops = match answers {
-            Some(a) if a.finding_decisions.len() == findings.len() => findings
-                .iter()
-                .zip(&a.finding_decisions)
-                .filter(|(f, d)| f.severity == Severity::Issue && d.choice == Choice::Drop)
-                .count(),
-            _ => 0,
-        };
-        let verdict = match self.risk.get(risk_area.as_str()) {
+    /// `Approve`. Layer 1 is advisory (issue #266).
+    pub fn apply_gate(&self, findings: &[Finding], risk_area: RiskArea) -> Verdict {
+        match self.risk.get(risk_area.as_str()) {
             Some(rule) if findings.iter().any(|f| f.severity >= rule.min_severity) => rule.verdict,
             _ => Verdict::Approve,
-        };
-        (verdict, rejected_drops)
+        }
     }
 }
 
 /// The `Decision:` summary line for the report (SPEC §9 report format).
 /// When any finding decision carries a probability margin, the minimum
 /// margin is carried between `needs_human` and the verdict arrow; with no
-/// margins the line stays byte-identical to the pre-margin format.
+/// margins the segment is omitted.
 pub fn decision_line(risk_area: RiskArea, answers: &DecisionAnswers, verdict: Verdict) -> String {
     let min_margin = answers
         .finding_decisions

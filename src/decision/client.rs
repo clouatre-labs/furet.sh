@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-/// Model selector sent in the request body (verified against clef.mjs).
+/// Model selector sent in the request body.
 const MODEL_SELECTOR: &str = "clef-2";
 /// Cloudflare Workers AI route for the Clef 2 model.
 const MODEL_ROUTE: &str = "@cf/cloudflare/clef-2";

@@ -222,15 +222,4 @@ ci = { verdict = "needs_human", min_severity = "warning", extra = 1 }
         assert!(warnings.iter().any(|w| w.contains("banana")));
         assert_eq!(policy.risk.get("ci").unwrap().verdict, Verdict::NeedsHuman);
     }
-
-    #[test]
-    fn drop_and_escalate_threshold_are_unknown_keys_and_warn() {
-        let text =
-            "[policy]\nversion = 1\n\n[gate]\ndrop_threshold = 0.25\nescalate_threshold = 0.80\n";
-        let (policy, warnings) = parse_toml(text, "test".to_string()).unwrap();
-        assert_eq!(warnings.len(), 2, "warnings: {warnings:?}");
-        assert!(warnings[0].contains("drop_threshold"));
-        assert!(warnings[1].contains("escalate_threshold"));
-        assert_eq!(policy.version, 1);
-    }
 }

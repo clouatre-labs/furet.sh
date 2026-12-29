@@ -94,11 +94,10 @@ fn every_eval_envelope_replays_to_expected_verdict() {
         }
 
         // Act: parse, then gate.
-        let answers = decision::parse_answers(&env.answers)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let (verdict, rejected_drops) = policy.apply_gate(&findings, risk_area, Some(&answers));
+        decision::parse_answers(&env.answers).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let verdict = policy.apply_gate(&findings, risk_area);
 
-        // Assert: verdict, rejected drops, then post-gate findings.
+        // Assert: verdict, then post-gate findings.
         let expected_verdict = env.expected.verdict.as_deref().expect("expected verdict");
         let expected_verdict = match expected_verdict {
             "approve" => Verdict::Approve,
@@ -129,21 +128,12 @@ fn every_eval_envelope_replays_to_expected_verdict() {
                 expected.rule_id
             );
         }
-
-        // The count-mismatch envelope carries two keep answers matching the
-        // two recorded findings, so the count contract is satisfied and the
-        // gate applies the keep set. rejected_drops==0 because no drop
-        // exists to reject.
-        if env.name == "count-mismatch" {
-            assert_eq!(rejected_drops, 0, "count-mismatch: no drop to reject");
-        }
     }
 }
 
 /// Guards corpus coverage of the recorded answer shapes: count-mismatch
-/// carries a full two-keep answer set matching its findings (the gate's
-/// count contract holds, so it is not a fail-safe case), while
-/// malformed-finding covers the gate's error path. Guards against
+/// carries a full two-keep answer set matching its findings, while
+/// malformed-finding covers the parse error path. Guards against
 /// silently losing corpus cases.
 #[test]
 fn corpus_covers_count_mismatch_and_malformed_finding() {
@@ -159,8 +149,8 @@ fn corpus_covers_count_mismatch_and_malformed_finding() {
     );
 
     // Sanity on the count-mismatch envelope: two finding_<i> keep
-    // answers matching the two recorded findings (the fail-safe shape),
-    // and a two-file diff_state matching the two findings.
+    // answers matching the two recorded findings, and a two-file
+    // diff_state matching the two findings.
     let raw = fs::read_to_string(root.join("count-mismatch.json")).unwrap();
     let env: Envelope = serde_json::from_str(&raw).unwrap();
     assert_eq!(env.findings.len(), 2);

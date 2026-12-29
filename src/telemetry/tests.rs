@@ -149,6 +149,7 @@ fn append_row_to_creates_missing_dirs_and_one_parseable_line() {
     assert_eq!(value["base"], "origin/main");
     assert_eq!(value["exit_code"], 0);
     assert_eq!(value["decision_layer"], "skipped");
+    assert_eq!(value["findings_detail"], serde_json::json!([]));
 }
 
 #[test]
@@ -210,20 +211,6 @@ fn layer_on_with_empty_or_short_decisions_leaves_every_choice_absent() {
     assert_eq!(entry["rule"], "hygiene/todo");
     assert_eq!(entry["severity"], "info");
     assert!(entry.get("layer1").is_none(), "line: {line}");
-}
-
-#[test]
-fn skipped_layer_row_omits_layer1_and_findings_detail_when_empty() {
-    // Arrange: a skipped-layer row with no findings (row default).
-    let run_row = row(None);
-    // Act: serialize.
-    let line = serde_json::to_string(&run_row).expect("serialize row");
-    // Assert: findings_detail is omitted entirely; old consumers see the
-    // original key set.
-    assert!(!line.contains("findings_detail"), "line: {line}");
-    let value: serde_json::Value = serde_json::from_str(&line).expect("parse row");
-    assert!(value.get("findings_detail").is_none());
-    assert_eq!(value["decision_layer"], "skipped");
 }
 
 #[test]

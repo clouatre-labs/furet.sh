@@ -3,8 +3,7 @@
 
 //! Layer 1: Clef 2 decision-model client over Cloudflare Workers AI.
 //!
-//! Transport mirrors the production client in
-//! clouatre-labs/decisions-judge-mcp (`providers/clef.mjs`): POST to
+//! Transport: POST to
 //! `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/clef-2`
 //! with `Authorization: Bearer CLOUDFLARE_API_TOKEN` and a flat body
 //! `{model, state, questions}` where `model` is the `"clef-2"` selector.

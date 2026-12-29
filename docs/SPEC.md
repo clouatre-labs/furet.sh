@@ -17,7 +17,7 @@ Furet is a **local-first code review harness** that finds defects in a diff befo
 
 ## 2. Background: what aptu taught us
 
-Direct lessons carried into this spec (details in aptu's audit docs, cited by the ADRs in Annexe A): 97% of aptu usage was PR review, so Furet is review-only, with no triage and no issue lint. The missed blockers lived in checkable families (workflow permissions, environment mismatch, cron windows, fail-open casts, wei arithmetic), so Layer 0 encodes exactly those families. Guidelines biased the model toward empty findings and the verification pass could only delete, so there are no guidelines and no verify pass — policy is code, evaluated in CI. aptu's verdict was decorative, so here verdicts are wired to exit codes and gates are the product. Multi-provider abstraction, fallback chains, and model-tier routing cost ~5-6k LOC of compensation, so there is one endpoint, one key, one model, no fallback chain; and the GitHub App (7.3k LOC of TypeScript serving 10 repos) is replaced by a binary, installable prebuilt (GitHub Release, `cargo binstall`), with model self-reported confidence replaced by calibrated probabilities from the decision model.
+Direct lessons carried into this spec (details in aptu's audit docs, cited by the ADRs in Annexe A): 97% of aptu usage was PR review, so Furet is review-only, with no triage and no issue lint. The missed blockers lived in checkable families (workflow permissions, environment mismatch, cron windows, fail-open casts, wei arithmetic), so Layer 0 encodes exactly those families. Guidelines biased the model toward empty findings and the verification pass could only delete, so there are no guidelines and no verify pass — policy is code, evaluated in CI. aptu's verdict was decorative, so here verdicts are wired to exit codes and gates are the product. Multi-provider abstraction, fallback chains, and model-tier routing cost ~5-6k LOC of compensation, so there is one endpoint, one key, one model, no fallback chain; and the GitHub App (7.3k LOC of TypeScript serving 10 repos) is replaced by a binary, installable prebuilt (GitHub Release, `cargo binstall`), with model self-reported confidence replaced by probabilities from the decision model.
 
 ## 3. Principles
 
@@ -34,7 +34,7 @@ Direct lessons carried into this spec (details in aptu's audit docs, cited by th
 
 - `furet review` on a branch gives a findings report in seconds, zero configuration.
 - Layer 0 alone catches the aptu-blocker families: CI workflow permissions/environments, cron window sanity, fail-open parsing, numeric-constant sanity, secrets.
-- Layer 1 (Clef 2) adds advisory judgment calls with calibrated probabilities, in a single request; `[risk]` rules route verdicts deterministically.
+- Layer 1 (Clef 2) adds advisory judgment calls with probabilities, in a single request; `[risk]` rules route verdicts deterministically.
 - CI gating via `--fail-on`, verdicts, and exit codes; SARIF for GitHub Code Scanning.
 - A fixture eval suite that scores every change to rules or policy; Layer 0 fixtures run in CI without any key.
 
@@ -153,7 +153,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 ### 8.2 Request sketch
 
-**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`, verified against our production Clef client (clouatre-labs/decisions-judge-mcp, `providers/clef.mjs`). This client is deliberately minimal (clef-2 only, one call, no retry). hwo (`clouatre-labs/hwo`, `src/clef/`) speaks the same protocol, so mirror protocol fixes there and here (endpoint, envelope, caps, provider error codes). The slash-in-choice-ID rejection (cloudflare/ai#702) is retired as a live fact: re-verified accepted on clef, clef-2 and clef-flash 2026-12-29 (hwo judge, choice criterion `ok/signed`).
+**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`. This client is deliberately minimal (clef-2 only, one call, no retry). hwo (`clouatre-labs/hwo`, `src/clef/`) speaks the same protocol, so mirror protocol fixes there and here (endpoint, envelope, caps, provider error codes). The slash-in-choice-ID rejection (cloudflare/ai#702) is retired as a live fact: re-verified accepted on clef, clef-2 and clef-flash 2026-12-29 (hwo judge, choice criterion `ok/signed`).
 
 **Questions:**
 
@@ -183,7 +183,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 
 **Redaction limits.** Redaction is best-effort, not a privacy boundary; use `--no-model` for sensitive repos. These pass verbatim: secrets the patterns miss (JSON-embedded, unquoted YAML, `.env` values); key body lines without a `BEGIN` marker that are wrapped at another width, quoted, prefixed, or suffixed; and a short last key line on its own, including one quoted in a hunk header of a file with no detected key line.
 
-**Advisory rule.** Layer 1 is advisory: the model's answers are displayed and recorded but never drop, escalate, or otherwise alter any finding (including an `issue` finding), never change the verdict, and never block the run. The verdict comes only from the deterministic `[risk]` rules: a match yielding `request_changes` / `needs_human` on a finding at/above its `min_severity` fails the gate with exit `1`. The model's `needs_human` probability is reported and has no gating effect.
+**Advisory rule.** Layer 1 is advisory: the per-finding `keep`/`drop`/`escalate` choices are recorded in the local run log only. The model's answers never drop, escalate, or otherwise alter any finding (including an `issue` finding), never change the verdict, and never block the run. The verdict comes only from the deterministic `[risk]` rules: a match yielding `request_changes` / `needs_human` on a finding at/above its `min_severity` fails the gate with exit `1`. The model's `needs_human` probability is reported and has no gating effect.
 
 ### 8.3 Policy table (furet.toml, versioned)
 
@@ -258,8 +258,8 @@ Decision: risk_area=money · needs_human=0.88 → verdict: REQUEST_CHANGES
 With `--output json` on `review` or `scan`, stdout is a single self-contained JSON document (`"schema": "furet.report/v1"`) with no prefix or suffix prose:
 
 - Always present: `schema`, `findings` (`rule_id`, `severity`, `confidence`, `file`, `line`, `message`, `remediation`, `authority`, `origin`), and `summary` (`total`, `by_severity`).
-- Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"` — from deterministic `[risk]` rules only), `risk_area`, and `needs_human` (omitted when Layer 1 did not run; reported only, never gating). Two additive Layer-1 keys, both omitted when not applicable: `input_tokens` (integer, present only on a successful decision call; raw tokens, no price math) and `min_margin` (minimum signed margin `p(choice) - p(runner-up)` across finding decisions; present only when a margin was recorded). When a margin was recorded, the text `Decision:` line carries `· min_margin=X.XXX` after `needs_human`.
-- Layer 1 outcome (present on `review` JSON): `layer1.status` (`"ran"`, `"failed"`, or `"skipped"`) plus `layer1.rejected_drops` (drops the Severity::Issue floor would reject, counted by simulation; no finding is changed). SARIF carries the same outcome as run properties (`layer1Status`, `rejectedDrops`); gate outcome is JSON/text-only, never SARIF results.
+- Review gate metadata (present on `review`, omitted on `scan`): `layer` (`"deterministic"` or `"decision"`), `verdict` (`"approve"`, `"request_changes"`, or `"needs_human"` — from deterministic `[risk]` rules only), `risk_area`, and `needs_human` (omitted when Layer 1 did not run; reported only, never gating). Two additive Layer-1 keys, both omitted when not applicable: `input_tokens` (integer, present only on a successful decision call; raw tokens, no price math) and `min_margin` (minimum signed margin `p(choice) - p(runner-up)` across finding decisions; present only when a margin was recorded). `min_margin` is advisory with no default threshold, because no labeled furet margins exist, and the margins of the tick-triage dataset (DOI 10.5281/zenodo.25765909) do not transfer: they are distances to a cutoff and nine-way image choices, not three-way choices on code findings. When a margin was recorded, the text `Decision:` line carries `· min_margin=X.XXX` after `needs_human`.
+- Layer 1 outcome (present on `review` JSON): `layer1.status` (`"ran"`, `"failed"`, or `"skipped"`). SARIF carries the same outcome as the run property `layer1Status`; gate outcome is JSON/text-only, never SARIF results.
 - Acceptance tracking (present on `review` only when > 0 findings were suppressed): `suppressed` (integer count of findings filtered out by `furet-suppress.toml`), also emitted as the SARIF run property `suppressed`; suppressed findings never appear in `findings` or SARIF `results` and never fail the gate.
 - SARIF (`--output sarif`) emits SARIF 2.1.0 with the same findings.
 
@@ -316,7 +316,7 @@ Every `review` run, except one whose arguments fail to parse or whose stdout wri
 - `duration_ms`: milliseconds from process start (`mark_start()` in `main`) to the row's append; `0` when the start instant was never stamped. Because the stamp precedes argument parsing, exit-2 environment-error rows carry a duration too.
 - `verdict`: the gate verdict, spelled as in `furet.report/v1` JSON (`approve` | `request_changes` | `needs_human`); `none` when the run errored before the gate. This field makes a `needs_human` verdict visible to passive telemetry independently of the exit code.
 - `exit_class`: `gate` (the run reached the gate) | `usage` (the invocation's own arguments were rejected, e.g. an empty or option-like `--base`) | `environment` (pre-gate failure: repo root resolution, git, policy or suppress loading).
-- `findings_detail`: one entry per Layer 0 finding, trailing all other keys and omitted when empty so old and new rows interleave in the same file. Each entry carries `rule` (rule id) and `severity`, plus `layer1` (`keep` | `drop` | `escalate`) only when the decision layer ran and produced one decision per finding; `layer1` is omitted on every entry when the layer was skipped or failed. Entries carry no file paths, code snippets, or diff content.
+- `findings_detail`: one entry per Layer 0 finding, trailing all other keys; an empty list when there are no findings. Each entry carries `rule` (rule id) and `severity`, plus `layer1` (`keep` | `drop` | `escalate`) only when the decision layer ran and produced one decision per finding; `layer1` is omitted on every entry when the layer was skipped or failed. Entries carry no file paths, code snippets, or diff content.
 
 ## 11. Integration
 

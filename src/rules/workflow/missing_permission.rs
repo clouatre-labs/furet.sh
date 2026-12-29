@@ -73,7 +73,7 @@ impl Rule for MissingPermission {
             return Vec::new();
         };
         if !super::PERMISSIONS_BLOCK.is_match(content) {
-            // No permissions block: always fire (unchanged path).
+            // No permissions block: always fire.
             let line = line_at(content, usage.start());
             return vec![self.finding(path, line)];
         }
