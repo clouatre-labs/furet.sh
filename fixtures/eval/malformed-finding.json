@@ -1,6 +1,6 @@
 {
   "name": "malformed-finding",
-  "wording_version": 3,
+  "wording_version": 4,
   "risk_area": "none",
     "diff_state": {"files":[{"path":"src/pay.rs","added":1,"removed":0,"hunks":["@@ -42,3 +43,4 @@"],"added_lines":["charge(order)"]}]},
   "findings": [
