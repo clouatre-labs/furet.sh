@@ -5,7 +5,7 @@
 //! model, acceptance tracking, and report rendering.
 
 use clap::Args;
-use furet_cli::decision::{self, DecisionLayer};
+use furet_cli::decision::{self, DecisionAnswers, DecisionLayer};
 use furet_cli::diff::{self, DiffTarget, changed_files};
 use furet_cli::findings::{Finding, Severity};
 use furet_cli::policy::{self, Verdict};
@@ -264,6 +264,7 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
         risk_area: Some(risk_area),
         needs_human: answers.map(|a| a.needs_human),
         input_tokens: answers.and_then(|a| a.input_tokens),
+        min_margin: answers.and_then(min_finding_margin),
         suppressed: (suppressed > 0).then_some(suppressed),
         layer1: Some(Layer1Outcome {
             status: layer.status(),
@@ -295,6 +296,16 @@ fn review(args: ReviewArgs, row: &mut RunRow) -> anyhow::Result<u8> {
 
 /// Gate exit code: a findings-severity breach, a `NeedsHuman` verdict, or a
 /// `RequestChanges` verdict all fail CI (exit 1). Only a clean approve exits 0.
+/// Minimum margin across finding decisions; `None` when none recorded.
+fn min_finding_margin(answers: &DecisionAnswers) -> Option<f64> {
+    let min = answers
+        .finding_decisions
+        .iter()
+        .filter_map(|d| d.margin)
+        .fold(f64::INFINITY, f64::min);
+    min.is_finite().then_some(min)
+}
+
 fn gate_exit(verdict: Verdict, severity_breach: bool) -> u8 {
     if severity_breach || matches!(verdict, Verdict::NeedsHuman | Verdict::RequestChanges) {
         1

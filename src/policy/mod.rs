@@ -116,11 +116,25 @@ impl Policy {
 }
 
 /// The `Decision:` summary line for the report (SPEC §9 report format).
+/// When any finding decision carries a probability margin, the minimum
+/// margin is carried between `needs_human` and the verdict arrow; with no
+/// margins the line stays byte-identical to the pre-margin format.
 pub fn decision_line(risk_area: RiskArea, answers: &DecisionAnswers, verdict: Verdict) -> String {
+    let min_margin = answers
+        .finding_decisions
+        .iter()
+        .filter_map(|d| d.margin)
+        .fold(f64::INFINITY, f64::min);
+    let margin_segment = if min_margin.is_finite() {
+        format!(" · min_margin={:.3}", min_margin)
+    } else {
+        String::new()
+    };
     format!(
-        "Decision: risk_area={} · needs_human={:.2} → verdict: {}",
+        "Decision: risk_area={} · needs_human={:.2}{} → verdict: {}",
         risk_area.as_str(),
         answers.needs_human,
+        margin_segment,
         verdict,
     )
 }

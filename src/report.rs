@@ -50,6 +50,10 @@ pub struct Report {
     /// successful decision call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<u64>,
+    /// Minimum probability margin across finding decisions (issue #358);
+    /// `review` sets it only when a margin was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_margin: Option<f64>,
     /// Findings filtered by `furet-suppress.toml` (issue #168); `review`
     /// sets it only when non-zero.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,6 +94,7 @@ impl Report {
             risk_area: None,
             needs_human: None,
             input_tokens: None,
+            min_margin: None,
             suppressed: None,
             layer1: None,
             summary: Summary {
@@ -244,6 +249,35 @@ mod tests {
         assert_eq!(json["verdict"], "request_changes");
         assert_eq!(json["risk_area"], "money");
         assert_eq!(json["needs_human"], 0.42);
+        // min_margin is absent when no margin was recorded.
+        assert!(json.get("min_margin").is_none());
+    }
+
+    #[test]
+    fn report_carries_min_margin_only_on_active_decision_layer() {
+        // Active decision layer with a recorded margin: the key is present.
+        let report = Report {
+            layer: Some("decision"),
+            verdict: Some(Verdict::Approve),
+            risk_area: Some(RiskArea::Money),
+            needs_human: Some(0.10),
+            min_margin: Some(0.35),
+            ..Report::new(Vec::new())
+        };
+        let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
+        assert_eq!(json["min_margin"], 0.35);
+        // Skipped layer: no margin, no key (never null or a placeholder).
+        let skipped = Report {
+            layer: Some("deterministic"),
+            verdict: Some(Verdict::Approve),
+            risk_area: Some(RiskArea::Money),
+            needs_human: None,
+            min_margin: None,
+            ..Report::new(Vec::new())
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&skipped.render_json().unwrap()).unwrap();
+        assert!(json.get("min_margin").is_none());
     }
 
     #[test]

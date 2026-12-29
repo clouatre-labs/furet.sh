@@ -104,7 +104,10 @@ fn with_decisions(
 ) -> DecisionAnswers {
     base.finding_decisions = decisions
         .iter()
-        .map(|&choice| crate::decision::FindingDecision { choice })
+        .map(|&choice| crate::decision::FindingDecision {
+            choice,
+            margin: None,
+        })
         .collect();
     base
 }
@@ -192,6 +195,74 @@ fn skipped_or_mismatched_decisions_keep_all_findings() {
     policy.apply_gate(&findings, RiskArea::None, Some(&a));
     assert_eq!(findings.len(), 2);
     assert_eq!(findings[0].severity, Severity::Warning);
+}
+
+#[test]
+fn decision_line_appends_min_margin_between_needs_human_and_arrow() {
+    // Arrange: two finding decisions with margins 0.90 and 0.05.
+    let mut a = answers(0.42);
+    a.finding_decisions = vec![
+        crate::decision::FindingDecision {
+            choice: crate::decision::Choice::Drop,
+            margin: Some(0.90),
+        },
+        crate::decision::FindingDecision {
+            choice: crate::decision::Choice::Keep,
+            margin: Some(0.05),
+        },
+    ];
+    // Act & Assert: the minimum margin is carried at 3-decimal precision.
+    assert_eq!(
+        decision_line(RiskArea::Auth, &a, Verdict::RequestChanges),
+        "Decision: risk_area=auth · needs_human=0.42 · min_margin=0.050 → verdict: REQUEST_CHANGES"
+    );
+}
+
+/// Advisory contract (SPEC §8.2): margins are display-only. The same
+/// answers with and without margins yield identical findings, verdict, and
+/// SARIF output.
+#[test]
+fn margins_never_alter_findings_verdict_or_sarif() {
+    let policy = Policy::default();
+    let findings = vec![finding(Severity::Warning)];
+    let without = with_decisions(answers(0.10), &[crate::decision::Choice::Drop]);
+    let mut with = without.clone();
+    with.finding_decisions[0].margin = Some(0.05);
+    let (v_plain, rejected_plain) = policy.apply_gate(&findings, RiskArea::Money, Some(&without));
+    let plain_findings: Vec<_> = findings
+        .iter()
+        .map(|f| (f.rule_id.clone(), f.severity))
+        .collect();
+    let (v_margin, rejected_margin) = policy.apply_gate(&findings, RiskArea::Money, Some(&with));
+    // Assert: findings, verdict, and rejected-drop count are identical.
+    assert_eq!(v_plain, v_margin);
+    assert_eq!(rejected_plain, rejected_margin);
+    let margin_findings: Vec<_> = findings
+        .iter()
+        .map(|f| (f.rule_id.clone(), f.severity))
+        .collect();
+    assert_eq!(plain_findings, margin_findings);
+    // SARIF bytes are unchanged by margins.
+    let sarif_plain = crate::report::Report {
+        layer: Some("decision"),
+        verdict: Some(v_plain),
+        risk_area: Some(RiskArea::Money),
+        needs_human: Some(0.10),
+        ..crate::report::Report::new(findings.clone())
+    }
+    .render_sarif()
+    .unwrap();
+    let sarif_margin = crate::report::Report {
+        layer: Some("decision"),
+        verdict: Some(v_margin),
+        risk_area: Some(RiskArea::Money),
+        needs_human: Some(0.10),
+        min_margin: Some(0.05),
+        ..crate::report::Report::new(findings.clone())
+    }
+    .render_sarif()
+    .unwrap();
+    assert_eq!(sarif_plain, sarif_margin);
 }
 
 #[test]

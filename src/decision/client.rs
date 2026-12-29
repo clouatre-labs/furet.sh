@@ -29,6 +29,9 @@ pub enum Choice {
 pub struct FindingDecision {
     /// The model's explicit selection.
     pub choice: Choice,
+    /// Signed margin `p(choice) - p(runner-up)` when probabilities were
+    /// recorded; `None` when absent, non-numeric, or incomplete.
+    pub margin: Option<f64>,
 }
 
 /// Typed answers parsed from the `result.answers` envelope.
@@ -50,10 +53,46 @@ struct NoulAnswer {
     noul: f64,
 }
 
-/// A per-finding answer: the model's explicit choice.
+/// A per-finding answer: the model's explicit choice plus optional
+/// per-option probabilities (kept raw so invalid entries can be ignored).
 #[derive(Deserialize)]
 struct ChoiceAnswer {
     choice: Choice,
+    #[serde(default)]
+    probabilities: Option<serde_json::Map<String, Value>>,
+}
+
+/// Compute the signed margin `p(choice) - p(runner-up)` from recorded
+/// probabilities. Tolerant: non-numeric, NaN, or out-of-range entries are
+/// ignored, and a missing chosen or runner-up option yields `None`; an
+/// exact tie resolves to `Some(0.0)`.
+fn margin(choice: Choice, probabilities: Option<&serde_json::Map<String, Value>>) -> Option<f64> {
+    let probabilities = probabilities?;
+    let mut chosen: Option<f64> = None;
+    let mut runner_up: Option<f64> = None;
+    for (key, p) in probabilities {
+        let Some(p) = p
+            .as_f64()
+            .filter(|p| p.is_finite() && (0.0..=1.0).contains(p))
+        else {
+            continue;
+        };
+        if key == choice_key(choice) {
+            chosen = Some(p);
+        } else {
+            runner_up = Some(runner_up.map_or(p, |r| r.max(p)));
+        }
+    }
+    Some(chosen? - runner_up?)
+}
+
+/// The probabilities key for a choice (serde matches lowercase names).
+fn choice_key(choice: Choice) -> &'static str {
+    match choice {
+        Choice::Keep => "keep",
+        Choice::Drop => "drop",
+        Choice::Escalate => "escalate",
+    }
 }
 
 /// Parse the `result.answers` object into typed answers. Errors on a
@@ -74,7 +113,10 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
         .map_while(|i| answers.get(format!("finding_{i}")).map(|a| (i, a)))
         .map(|(i, a)| {
             ChoiceAnswer::deserialize(a)
-                .map(|a| FindingDecision { choice: a.choice })
+                .map(|a| FindingDecision {
+                    choice: a.choice,
+                    margin: margin(a.choice, a.probabilities.as_ref()),
+                })
                 .map_err(|e| anyhow::anyhow!("finding_{i} answer: {e}"))
         })
         .collect::<anyhow::Result<_>>()?;
@@ -347,7 +389,41 @@ mod tests {
         let parsed = parse_answers(&answers).unwrap();
         assert_eq!(parsed.finding_decisions.len(), 2);
         assert_eq!(parsed.finding_decisions[0].choice, Choice::Drop);
+        // Act & Assert (float: compare within 1e-9).
+        let m = parsed.finding_decisions[0].margin.unwrap();
+        assert!((m - 0.9).abs() < 1e-9);
         assert_eq!(parsed.finding_decisions[1].choice, Choice::Keep);
+        // Probabilities absent: margin is None, and the non-margin
+        // `confidence` field is tolerated.
+        assert_eq!(parsed.finding_decisions[1].margin, None);
+    }
+
+    #[test]
+    fn margin_is_none_when_probabilities_are_non_numeric() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice", "choice": "drop",
+                              "probabilities": {"keep": "high", "drop": 0.95}}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.finding_decisions[0].margin, None);
+    }
+
+    #[test]
+    fn exact_tie_resolves_to_zero_margin() {
+        let answers: Value = serde_json::from_str(
+            r#"{
+                "needs_human": {"type": "noul", "noul": 0.0},
+                "finding_0": {"type": "choice", "choice": "keep",
+                              "probabilities": {"keep": 0.5, "drop": 0.5}}
+            }"#,
+        )
+        .unwrap();
+        let parsed = parse_answers(&answers).unwrap();
+        assert_eq!(parsed.finding_decisions[0].margin, Some(0.0));
     }
 
     #[test]
