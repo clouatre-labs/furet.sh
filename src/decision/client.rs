@@ -159,13 +159,24 @@ pub fn call(
     state: &Value,
     questions: &Value,
 ) -> Result<DecisionAnswers, String> {
+    call_at("https://api.cloudflare.com", creds, state, questions)
+}
+
+/// [`call`] against the API served at `base`.
+fn call_at(
+    base: &str,
+    creds: &Credentials,
+    state: &Value,
+    questions: &Value,
+) -> Result<DecisionAnswers, String> {
     let run = || -> anyhow::Result<DecisionAnswers> {
         let url = format!(
-            "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{MODEL_ROUTE}",
+            "{base}/client/v4/accounts/{}/ai/run/{MODEL_ROUTE}",
             creds.account_id
         );
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(TIMEOUT_SECS)))
+            .http_status_as_error(false)
             .build()
             .new_agent();
         let body = json!({
@@ -178,7 +189,17 @@ pub fn call(
             .header("Authorization", &format!("Bearer {}", creds.token))
             .header("Content-Type", "application/json")
             .send_json(body)?;
-        let payload: Value = response.body_mut().read_json()?;
+        let status = response.status();
+        let payload = response.body_mut().read_json::<Value>();
+        // Before `?`: an HTTP error with an unreadable body reports its status.
+        if status.is_client_error() || status.is_server_error() {
+            let code = status.as_u16();
+            match payload.ok().as_ref().and_then(envelope_failure_reason) {
+                Some(reason) => anyhow::bail!("{reason} (HTTP {code})"),
+                None => anyhow::bail!("http status: {code}"),
+            }
+        }
+        let payload = payload?;
         if let Some(reason) = envelope_failure_reason(&payload) {
             anyhow::bail!(reason);
         } else if payload.get("success").and_then(Value::as_bool) != Some(true) {
@@ -210,6 +231,86 @@ fn usage_input_tokens(payload: &Value) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::decision::DecisionLayer;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    /// Read one whole request, then send `reply`.
+    fn answer_once(listener: &TcpListener, reply: &str) {
+        let mut reader = BufReader::new(listener.accept().unwrap().0);
+        let (mut line, mut length) = (String::new(), 0);
+        while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            line.clear();
+        }
+        reader.read_exact(&mut vec![0; length]).unwrap();
+        reader.get_mut().write_all(reply.as_bytes()).unwrap();
+    }
+
+    /// Run `call_at` against a local server giving one canned response.
+    fn call_canned(status: &str, body: &str) -> Result<DecisionAnswers, String> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::thread::spawn(move || answer_once(&listener, &reply));
+        let creds = Credentials {
+            token: "s3cret".into(),
+            account_id: "acct123".into(),
+        };
+        call_at(&base, &creds, &json!({}), &json!({}))
+    }
+
+    #[test]
+    fn http_error_with_message_shows_redacted_message_and_status() {
+        // Arrange
+        let body = r#"{"success": false, "errors": [{"message": "bad s3cret for acct123"}]}"#;
+        let statuses = ["422 Unprocessable Entity", "401 Unauthorized"];
+        // Act
+        let got = statuses.map(|status| call_canned(status, body).unwrap_err());
+        // Assert
+        assert_eq!(
+            got,
+            [
+                "bad [redacted] for [redacted] (HTTP 422)",
+                "bad [redacted] for [redacted] (HTTP 401)",
+            ]
+        );
+    }
+
+    #[test]
+    fn http_error_with_non_json_body_shows_status() {
+        // Arrange
+        let body = "<html>Bad Gateway</html>";
+        // Act
+        let got = call_canned("502 Bad Gateway", body).unwrap_err();
+        // Assert
+        assert_eq!(got, "http status: 502");
+    }
+
+    #[test]
+    fn success_status_with_non_json_body_shows_read_error() {
+        // Arrange
+        let body = "<html>OK</html>";
+        // Act
+        let got = call_canned("200 OK", body).unwrap_err();
+        // Assert
+        assert!(got.starts_with("json: "), "{got}");
+        assert!(!got.contains("http status"), "{got}");
+    }
+
+    #[test]
+    fn success_response_parses_answers() {
+        // Arrange
+        let body = r#"{"success": true, "result": {"answers": {"needs_human": {"noul": 0.25}}}}"#;
+        // Act
+        let got = call_canned("200 OK", body).unwrap();
+        // Assert
+        assert!((got.needs_human - 0.25).abs() < f64::EPSILON);
+    }
 
     #[test]
     fn parses_canned_envelope() {
