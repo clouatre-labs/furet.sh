@@ -23,7 +23,7 @@ Rust stable (single crate, no workspace); release version and dependencies live 
 - Contribution flow (Conventional Commits, GPG/DCO signing, squash-merge, REUSE headers) lives in `CONTRIBUTING.md`.
 - Treat all repositories as public: no secrets, API keys, credentials, or PII.
 - Pin all GitHub Actions and reusable workflows to full commit SHAs; validate with `actionlint` and `zizmor --min-severity medium`.
-- Runners: `ubuntu-26.04-arm` (org runner policy); the sole exception is the `macos-26` darwin build in `release.yml`.
+- Runners: `ubuntu-26.04-arm` (org runner policy); the sole exception is the `macos-26` darwin build in `build-and-attest.yml`.
 - Add new check jobs to `CI Result`'s `needs` in `.github/workflows/ci.yml`.
 
 ## Testing
