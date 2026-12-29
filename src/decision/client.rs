@@ -35,6 +35,10 @@ pub struct FindingDecision {
 #[derive(Debug, Clone)]
 pub struct DecisionAnswers {
     pub needs_human: f64,
+    /// Raw input token count from the successful call's usage block
+    /// (`result.usage.input_tokens`); `None` when the provider omitted it
+    /// or it was not an integer. Never fails the call.
+    pub input_tokens: Option<u64>,
     /// One decision per Layer 0 finding, in finding order. Empty when the
     /// envelope omitted the per-finding answers.
     pub finding_decisions: Vec<FindingDecision>,
@@ -76,6 +80,7 @@ pub fn parse_answers(answers: &Value) -> anyhow::Result<DecisionAnswers> {
         .collect::<anyhow::Result<_>>()?;
     Ok(DecisionAnswers {
         needs_human,
+        input_tokens: None,
         finding_decisions,
     })
 }
@@ -141,10 +146,22 @@ pub fn call(
             .get("result")
             .and_then(|r| r.get("answers"))
             .ok_or_else(|| anyhow::anyhow!("response missing result.answers"))?;
-        parse_answers(answers)
+        let mut parsed = parse_answers(answers)?;
+        parsed.input_tokens = usage_input_tokens(&payload);
+        Ok(parsed)
     };
     // The one exit for error text, so every message is redacted.
     run().map_err(|e| redact(&e.to_string(), creds))
+}
+
+/// Extract `result.usage.input_tokens` from a response envelope. Absence
+/// or a non-integer value yields `None`; extraction never fails the call.
+fn usage_input_tokens(payload: &Value) -> Option<u64> {
+    payload
+        .get("result")?
+        .get("usage")?
+        .get("input_tokens")
+        .and_then(Value::as_u64)
 }
 
 #[cfg(test)]
@@ -163,6 +180,42 @@ mod tests {
         let parsed = parse_answers(&answers).unwrap();
         assert!((parsed.needs_human - 0.88).abs() < f64::EPSILON);
         assert!(parsed.finding_decisions.is_empty());
+        assert_eq!(parsed.input_tokens, None);
+    }
+
+    #[test]
+    fn usage_extraction_returns_input_tokens_when_present() {
+        // Arrange
+        let payload: Value = serde_json::from_str(
+            r#"{
+                "success": true,
+                "result": {
+                    "usage": {"input_tokens": 123}
+                }
+            }"#,
+        )
+        .unwrap();
+        // Act
+        let tokens = usage_input_tokens(&payload);
+        // Assert
+        assert_eq!(tokens, Some(123));
+    }
+
+    #[test]
+    fn usage_extraction_yields_none_on_missing_or_non_integer_input_tokens() {
+        // Arrange
+        let missing: Value = serde_json::from_str(r#"{"success": true}"#).unwrap();
+        let no_tokens: Value = serde_json::from_str(r#"{"result": {}}"#).unwrap();
+        let not_integer: Value =
+            serde_json::from_str(r#"{"result": {"usage": {"input_tokens": "many"}}}"#).unwrap();
+        // Act
+        let got: [Option<u64>; 3] = [
+            usage_input_tokens(&missing),
+            usage_input_tokens(&no_tokens),
+            usage_input_tokens(&not_integer),
+        ];
+        // Assert
+        assert_eq!(got, [None, None, None]);
     }
 
     #[test]
