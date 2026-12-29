@@ -12,7 +12,6 @@
 //! or stderr. Rows for runs that error before the gate (exit 2) carry zero
 //! findings and a `skipped` decision layer with no reason.
 
-use crate::diff::git_in;
 use crate::findings::{Finding, Severity};
 use serde::Serialize;
 use std::fs::OpenOptions;
@@ -174,7 +173,9 @@ pub fn repo_slug(repo_root: &Path) -> Option<String> {
 /// Full id of the commit `rev` names; `None` when it does not resolve.
 pub fn commit_id(repo_root: &Path, rev: &str) -> Option<String> {
     let spec = format!("{rev}^{{commit}}");
-    let output = git_in(repo_root)
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
         .args([
             "rev-parse",
             "--verify",
