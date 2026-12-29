@@ -222,10 +222,10 @@ impl Rule for ConstantOrderOfMagnitude {
                     continue;
                 }
                 let digits = literal.as_str().replace('_', "");
-                // Noise guard: literals with fewer than 5 digits are indices,
-                // counts, or small constants (e.g. `42`), not order-of-
-                // magnitude claims; skip them before the band check.
-                if digits.len() < 5 {
+                // Noise guard: literals with fewer than 7 digits (under one
+                // million) are indices, counts, ports or small constants, not
+                // order-of-magnitude claims; skip them before the band check.
+                if digits.len() < 7 {
                     continue;
                 }
                 // Skip values that overflow u128 (arbitrary-precision or
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn small_literal_near_token_context_does_not_fire() {
         // Arrange: a tiny literal (42) next to token context is noise, not a
-        // magnitude claim; the sub-5-digit guard must skip it.
+        // magnitude claim; the sub-7-digit guard must skip it.
         let content = "uint8 public decimals = 18;\nuint256 public small = 42;\n";
         // Act
         let findings = ConstantOrderOfMagnitude.check("a.sol", content, &Policy::default());

@@ -60,7 +60,7 @@ the variants no rule catches, and why.
 | `num/percent-bounds/corpus-bps-boundary.rs` | num/percent-bounds | missed (boundary value is valid) |
 | sweep `n2_objlit.ts` (not landed) | num/percent-bounds | missed (TS object-literal bounds: known miss, deferred — regex-only scope) |
 | sweep `n3_cfg.toml` (not landed) | num/percent-bounds | missed (TOML outside `applies_numeric`: known miss by design) |
-| `num/constant-order-of-magnitude/corpus-wei-negligible.sol` | num/constant-order-of-magnitude | missed (sub-5-digit noise guard) |
+| `num/constant-order-of-magnitude/corpus-wei-negligible.sol` | num/constant-order-of-magnitude | missed (sub-7-digit noise guard) |
 | `num/constant-order-of-magnitude/corpus-dai-decimals.sol` | num/constant-order-of-magnitude | missed (DAI genuinely uses 18 decimals: negative case) |
 | `num/constant-order-of-magnitude/corpus-usdt-decimals-six.sol` | num/constant-order-of-magnitude | missed (correct 6-decimal value: negative case) |
 | `parse/fail-open-cast/corpus-p3-catch-rethrow.ts` | parse/fail-open-cast | missed (catch rethrows: fail-closed, negative case) |
