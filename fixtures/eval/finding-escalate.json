@@ -1,6 +1,6 @@
 {
   "name": "finding-escalate",
-  "wording_version": 3,
+  "wording_version": 4,
   "risk_area": "ci",
     "diff_state": {"files":[{"path":".github/workflows/nightly.yml","added":1,"removed":0,"hunks":["@@ -8,3 +8,4 @@"],"added_lines":["- cron: '0 3 * * 3'"]}]},
   "findings": [
