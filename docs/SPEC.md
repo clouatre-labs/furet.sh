@@ -149,7 +149,7 @@ Implemented in `src/findings.rs`: `rule_id`, `severity` (Info | Suggestion | War
 
 ### 8.1 Why a decision model
 
-Clef 2 returns typed answers with per-option probabilities natively: one pass, no output tokens billed, zero data retention, 65k-token context. Ambiguous Layer 0 findings are simply *questions* in the same request.
+Clef 2 returns typed answers with per-option probabilities natively: one pass, no output tokens billed, zero data retention. The clef-2 context window is 65,536 tokens (probe 2026-12-29 via hwo judge; mirrored in hwo#174, hwo SPEC §5). Ambiguous Layer 0 findings are simply *questions* in the same request.
 
 ### 8.2 Request sketch
 
@@ -168,6 +168,9 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 - `context`: file count, `risk_area`, and `wording_version`.
 - Per file: path, added and removed line counts, `@@` hunk headers, and added lines. A file with no retained added lines degrades to a metadata-only summary.
 - Added lines are capped at 4 KiB per file and 32 KiB total; truncation is marked with a boolean.
+- The caps exist to keep the state far below the clef-2 context window (65,536 tokens, probe 2026-12-29). Oversized text-only states are rejected with HTTP 422 and never silently truncated; probe 2026-12-29 (hwo#174, hwo SPEC §5). Caps live in `src/decision/state.rs` (4 KiB per file, 32 KiB total).
+- A token-limit rejection is surfaced as a wrapped error of the form `AiError: AiError: Request requires N tokens; the maximum is M (<uuid>)` (probe 2026-12-29). furet does not parse this message, by design: the state caps keep requests far below the limit, and `src/decision/client.rs` bails generically.
+- Choice answers carry full probabilities per option plus a separate `confidence` field that is not the winning probability (probe 2026-12-29: confidence 0.2242 versus top probability 0.5051). `src/decision/client.rs` discards these fields today.
 
 **Risk area.** `decision::classify_risk_area` picks `risk_area` (`none`, `money`, `auth`, `ci`, `data`) deterministically from changed file paths and added lines, in priority order `money > auth > ci > data > none`.
 
