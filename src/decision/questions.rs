@@ -43,7 +43,9 @@ pub fn build_questions(findings: &[Finding]) -> Value {
                 f.rule_id, f.message, f.file, f.line
             ),
             "criteria": {
-                "keep": null, "drop": null, "escalate": null,
+                "keep": "the finding is a real problem worth reporting to the author",
+                "drop": "the finding is wrong, inert, or below the severity worth reporting",
+                "escalate": "the finding may be exploitable or needs a human to judge",
             },
         });
     }
@@ -102,5 +104,58 @@ mod tests {
         for side in ["true", "false"] {
             assert!(questions["needs_human"]["criteria"][side].is_string());
         }
+    }
+
+    #[test]
+    fn finding_choice_criteria_are_non_null_one_line_strings() {
+        // Arrange
+        let f = Finding {
+            rule_id: "test/rule".into(),
+            severity: crate::findings::Severity::Warning,
+            confidence: crate::findings::Confidence::High,
+            file: "src/a.rs".into(),
+            line: 1,
+            message: "m".into(),
+            remediation: "r".into(),
+            authority: "https://example.test".into(),
+            origin: crate::findings::Origin::Rule,
+        };
+        // Act
+        let questions = build_questions(&[f]);
+        let instructions = questions["finding_0"]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Assert: each choice option carries a one-line description.
+        for option in ["keep", "drop", "escalate"] {
+            let c = questions["finding_0"]["criteria"][option].as_str().unwrap();
+            assert!(!c.is_empty());
+            assert!(!c.contains('\n'), "criteria must be one line");
+        }
+        // Assert: instructions are byte-identical regardless of criteria.
+        let again = build_questions(&[Finding {
+            rule_id: "test/rule".into(),
+            severity: crate::findings::Severity::Warning,
+            confidence: crate::findings::Confidence::High,
+            file: "src/a.rs".into(),
+            line: 1,
+            message: "m".into(),
+            remediation: "r".into(),
+            authority: "https://example.test".into(),
+            origin: crate::findings::Origin::Rule,
+        }]);
+        assert_eq!(
+            again["finding_0"]["instructions"].as_str(),
+            Some(instructions.as_str())
+        );
+    }
+
+    #[test]
+    fn state_wording_stamp_equals_wording_version() {
+        // Arrange
+        let state = build_state(&[], &[], RiskArea::None);
+        // Assert: the state stamp matches the crate constant.
+        assert_eq!(state["context"]["wording_version"], WORDING_VERSION);
+        assert_eq!(WORDING_VERSION, 4);
     }
 }
