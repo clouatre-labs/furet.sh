@@ -149,11 +149,11 @@ Implemented in `src/findings.rs`: `rule_id`, `severity` (Info | Suggestion | War
 
 ### 8.1 Why a decision model
 
-Clef 2 returns typed answers with per-option probabilities natively: one pass, no output tokens billed, zero data retention. The clef-2 context window is 65,536 tokens (probe 2026-12-29 via hwo judge; mirrored in hwo#174, hwo SPEC §5). Ambiguous Layer 0 findings are simply *questions* in the same request.
+Clef 2 returns typed answers with per-option probabilities natively: one pass, no output tokens billed, zero data retention. The clef-2 context window is 65,536 tokens (probe 2026-12-29). Ambiguous Layer 0 findings are simply *questions* in the same request.
 
 ### 8.2 Request sketch
 
-**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`. This client is deliberately minimal (clef-2 only, one call, no retry). hwo (`clouatre-labs/hwo`, `src/clef/`) speaks the same protocol, so mirror protocol fixes there and here (endpoint, envelope, caps, provider error codes). The slash-in-choice-ID rejection (cloudflare/ai#702) is retired as a live fact: re-verified accepted on clef, clef-2 and clef-flash 2026-12-29 (hwo judge, choice criterion `ok/signed`).
+**Transport.** Bearer `CLOUDFLARE_API_TOKEN`, account-ID URL route, body selector `"clef-2"`, envelope `result.answers`. This client is deliberately minimal (clef-2 only, one call, no retry). The weekly Clef watcher in `clouatre-labs/decisions-judge-mcp` (`.github/workflows/clef-watch.yml`) opens an issue there when Cloudflare changes the Clef schemas, models or guidance; that issue lists furet as a client to check. The slash-in-choice-ID rejection (cloudflare/ai#702) is retired as a live fact: re-verified accepted on clef, clef-2 and clef-flash 2026-12-29 (hwo judge, choice criterion `ok/signed`).
 
 **Questions:**
 
@@ -168,7 +168,7 @@ Clef 2 returns typed answers with per-option probabilities natively: one pass, n
 - `context`: file count, `risk_area`, and `wording_version`.
 - Per file: path, added and removed line counts, `@@` hunk headers, and added lines. A file with no retained added lines degrades to a metadata-only summary.
 - Added lines are capped at 4 KiB per file and 32 KiB total; truncation is marked with a boolean.
-- The caps exist to keep the state far below the clef-2 context window (65,536 tokens, probe 2026-12-29). Oversized text-only states are rejected with HTTP 422 and never silently truncated; probe 2026-12-29 (hwo#174, hwo SPEC §5). Caps live in `src/decision/state.rs` (4 KiB per file, 32 KiB total).
+- The caps exist to keep the state far below the clef-2 context window (65,536 tokens, probe 2026-12-29). Oversized text-only states are rejected with HTTP 422 and never silently truncated; probe 2026-12-29 (hwo#174). Caps live in `src/decision/state.rs` (4 KiB per file, 32 KiB total).
 - A token-limit rejection is surfaced as a wrapped error of the form `AiError: AiError: Request requires N tokens; the maximum is M (<uuid>)` (probe 2026-12-29). furet does not parse this message, by design: the state caps keep requests far below the limit.
 - Choice answers carry full probabilities per option plus a separate `confidence` field that is not the winning probability (probe 2026-12-29: confidence 0.2242 versus top probability 0.5051). The client derives the signed margin `p(choice) - p(runner-up)` from the probabilities (reported as `min_margin`, §9) and ignores `confidence`. A failed call surfaces the provider's `errors[].message` strings in the warning, followed by the status code on an HTTP error; without a message, the warning is the status on an HTTP error, else the read error or the generic envelope text.
 
