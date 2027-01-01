@@ -19,8 +19,47 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Runs before the build, so a tag that fails is never built, attested or
+  # published. The compare API reports "identical" or "behind" when main
+  # contains the commit.
+  verify-tag:
+    name: Verify Tag
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-26.04-arm' || 'oci-arm' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the tag is signed and on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          read -r type sha < <(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object | "\(.type) \(.sha)"')
+          if [ "$type" != "tag" ]; then
+            echo "::error::$TAG is a lightweight tag; push a signed tag (git tag -s)"
+            exit 1
+          fi
+          read -r verified reason target < <(gh api "repos/$REPO/git/tags/$sha" --jq '"\(.verification.verified) \(.verification.reason) \(.object.sha)"')
+          if [ "$verified" != "true" ]; then
+            echo "::error::$TAG has no valid signature (reason: $reason)"
+            exit 1
+          fi
+          if [ "$target" != "$COMMIT" ]; then
+            echo "::error::$TAG points to $target, but this run builds $COMMIT"
+            exit 1
+          fi
+          status=$(gh api "repos/$REPO/compare/main...$COMMIT" --jq .status)
+          case "$status" in
+            identical|behind) echo "$TAG is signed and on main" ;;
+            *) echo "::error::$TAG commit $COMMIT is not on main (compare status: $status)"; exit 1 ;;
+          esac
+
   build-binaries:
     name: Build
+    needs: [verify-tag]
     uses: ./.github/workflows/build-and-attest.yml
     permissions:
       contents: read

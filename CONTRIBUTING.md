@@ -52,6 +52,7 @@ git tag -s vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
+- The release workflow checks that the tag is signed and its commit is on `main` before it builds anything.
 - When the release changes rule behavior, update the furet rows (version and SHA256 for both platforms) in `clouatre-labs/.github`'s `tools.lock`.
 - After the release, sync `clouatre-labs/furet-site` (`bun run verify-sync` must pass) and put breaking changes with migration steps at the top of the release notes.
 
