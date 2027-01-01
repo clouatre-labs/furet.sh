@@ -53,7 +53,7 @@ git push origin vX.Y.Z
 ```
 
 - The release workflow checks that the tag is signed and its commit is on `main` before it builds anything.
-- When the release changes rule behavior, update the furet rows (version and SHA256 for both platforms) in `clouatre-labs/.github`'s `tools.lock`.
+- Renovate proposes the new version in `clouatre-labs/.github`'s `tools.lock` after 1 day; review and merge that PR.
 - After the release, sync `clouatre-labs/furet-site` (`bun run verify-sync` must pass) and put breaking changes with migration steps at the top of the release notes.
 
 Pushed tags are immutable; never delete or re-tag one. If a release workflow fails on a tag, fix on `main`, bump to the next patch version, merge, and tag the new version.
